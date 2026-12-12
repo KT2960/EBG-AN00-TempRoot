@@ -1,0 +1,21 @@
+== EBG-AN00 重新 root 证据 Fri Dec 11 02:38:34     2026 ==
+EBG-AN00
+EBG-AN00 4.2.0.121(C00E121R4P4)
+5.10.43
+uptime=164.08
+-- su --
+uid=0(root) gid=0(root) groups=0(root),1000(system),2000(shell) context=u:r:shell:s0
+-- magisk --
+31.1:MAGISK:R
+5921 31207
+-- policies --
+uid=11222|policy=2
+uid=11223|policy=2
+uid=2000|policy=2
+-- permissive --
+MOUNT_OK
+-- hu --
+uid=0(root) gid=0(root) groups=0(root),1000(system),2000(shell) context=u:r:shell:s0
+-- kptr --
+0
+ffffffd11f080000 T _protect_start

@@ -1,0 +1,15 @@
+EBG-AN00 临时 Root + Magisk
+Copyright 2026 LuckyEnough-Z
+
+This repository bundles no third-party code.
+
+Referenced by this project but NOT bundled or redistributed
+(users must obtain them from their official sources, subject to their own licenses):
+
+- IonStack-EBG (https://github.com/WM-BT/IonStack-EBG)          — exploit 源码、预编译 bin 与 Magisk payload 来源（GPL-3.0-only）
+- LIO-AL00-Proot (https://github.com/djakh564/LIO-AL00-Proot)  — Magisk live-install 蓝本
+- Magisk (https://github.com/topjohnwu/Magisk)                   — GPL-3.0
+
+Device firmware, kernel images, runtime kallsyms dumps and vendor symbol
+tables are NOT distributed by this repository. Users are expected to obtain
+their own firmware and generate symbol data themselves for their own devices.

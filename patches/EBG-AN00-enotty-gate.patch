@@ -1,0 +1,34 @@
+# EBG-AN00 ENOTTY retry gate (port from MRX-W19)
+# Upstream: qwe28256/IonStack-HW @ f4bca6e
+# Apply:    git apply patches/EBG-AN00-enotty-gate.patch
+# Build:    make PROJECT=EBG-AN00 (NDK r27)
+#
+--- a/src/targets/EBG-AN00/fops.c
++++ b/src/targets/EBG-AN00/fops.c
+@@ -2666,13 +2666,19 @@
+         configfs_write_once(fd, fake_fops, &null_owner_fail, sizeof(null_owner_fail));
+   }
+   if (!restore_ok) {
+-    pr_warning("cfi restore failed: misc_fops left patched; no retry this "
+-               "boot\n");
+-    cfi_restore_failed = 1;
+-    /* Hard stop: the cfi_thread loops until exploit_abort or success.  With
+-     * misc_fops still patched, another iteration would open /dev/ashmem on a
+-     * NULL/garbage f_op and die in filp_close (CFI -> blackbox reboot). */
+-    atomic_store(&exploit_abort, 1);
++    if (cfi_last_errno == ENOTTY) {
++      pr_warning("cfi restore failed with ENOTTY: fake table is a zero page "
++                 "(reclaim miss); table ops are all NULL so retrying this "
++                 "boot is safe -- leaving retry gate open\n");
++    } else {
++      pr_warning("cfi restore failed: misc_fops left patched; no retry this "
++                 "boot\n");
++      cfi_restore_failed = 1;
++      /* Hard stop: the cfi_thread loops until exploit_abort or success.  With
++       * misc_fops still patched, another iteration would open /dev/ashmem on a
++       * NULL/garbage f_op and die in filp_close (CFI -> blackbox reboot). */
++      atomic_store(&exploit_abort, 1);
++    }
+   }
+   SYSCHK(close(fd));
+   return 0;

@@ -1,0 +1,25 @@
+# build outputs / toolchains
+build/
+*.o
+*.so
+*.exe
+.zigcache/
+.tmpbuild/
+
+# archives
+*.apk
+*.zip
+*.7z
+
+# EBG-AN00 research scratch: third-party upstream clone + device kernel dump
+# (re-downloadable, not vendored here; see README.md for upstream URL)
+_ebg/IonStack-EBG-main/
+_ebg/config.gz
+
+# runtime scratch under _ebg/run (evidence logs are kept on purpose)
+_ebg/run/*.sh.tmp
+_ebg/run/ebg_*.log
+_ebg/run/_selfcheck.sh
+_ebg/run/_launch_setup.sh
+_ebg/run/_su_grant.sh
+_ebg/run/*.db*

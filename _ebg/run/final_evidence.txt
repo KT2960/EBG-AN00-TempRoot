@@ -1,0 +1,18 @@
+== EBG-AN00 tmp-root evidence Fri Dec 11 01:42:53     2026 ==
+EBG-AN00
+EBG-AN00 4.2.0.121(C00E121R4P4)
+5.10.43
+Enforcing
+-- su --
+uid=0(root) gid=0(root) groups=0(root),1000(system),2000(shell) context=u:r:shell:s0
+-- magisk --
+31.1:MAGISK:R
+9094 30850
+-- permissive --
+MOUNT_OK
+-- modules --
+modules_end
+-- manager --
+package:com.topjohnwu.magisk
+-- relay --
+uid=0(root) gid=0(root) groups=0(root),1000(system),2000(shell) context=u:r:shell:s0
