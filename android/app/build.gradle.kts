@@ -1,0 +1,77 @@
+import org.gradle.api.GradleException
+
+plugins {
+    id("com.android.application")
+}
+
+// 设备端组件不在仓库里（见 README §2）：构建时从上游克隆目录复制进 APK assets。
+val upstream = (findProperty("upstream") as String?)?.let { file(it) }
+    ?: file(System.getenv("EBG_REPO") ?: rootProject.projectDir.resolve("../_ebg/IonStack-EBG-main/repro").path)
+val payloadAssets = layout.buildDirectory.dir("payload-assets")
+
+val syncPayload = tasks.register<Copy>("syncPayload") {
+    doFirst {
+        if (!upstream.resolve("bin/cve-2026-43499").isFile) {
+            throw GradleException(
+                "缺少设备端组件：" + upstream + "\n先按 README §2 克隆上游：" +
+                    " git clone https://github.com/WM-BT/IonStack-EBG _ebg/IonStack-EBG-main"
+            )
+        }
+    }
+    from(upstream.resolve("bin")) {
+        include("cve-2026-43499", "hu", "slide-ebg.so")
+    }
+    from(upstream.resolve("payload/magisk-payload/arm64-v8a")) {
+        into("magisk-adb")
+    }
+    from(upstream.resolve("payload/magisk-payload/assets")) {
+        into("magisk-adb/assets")
+    }
+    from(upstream.resolve("payload/magisk-43499-device.sh")) {
+        into("magisk-adb")
+        rename { "setup.sh" }
+    }
+    into(payloadAssets.map { it.dir("payload") })
+}
+
+android {
+    namespace = "com.kt2960.ebgtemproot"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.kt2960.ebgtemproot"
+        minSdk = 26
+        targetSdk = 33
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets["main"].assets.srcDir(payloadAssets)
+
+    androidResources {
+        noCompress += listOf("so", "sh")
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(syncPayload)
+}
+
+dependencies {
+    // 12.2.0 仍提供 Shizuku.newProcess（13.x 已移除该 API，无法直接执行命令）
+    implementation("dev.rikka.shizuku:api:12.2.0")
+    implementation("dev.rikka.shizuku:provider:12.2.0")
+    // provider 12.2.0 带的 annotation 1.3.0 太旧，与新版 SDK 编译不兼容
+    implementation("androidx.annotation:annotation:1.9.1")
+}

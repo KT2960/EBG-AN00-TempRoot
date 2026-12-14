@@ -42,6 +42,7 @@ PC(Windows) ──adb──> EBG-AN00
 | `_ebg/run/` | 实测证据日志（`final_evidence.txt`、`reroot_evidence.txt`、`prev/`） |
 | `_ebg/IonStack-EBG-main/` | 上游克隆（gitignore）；`repro/bin/` 含本地重编的 `cve-2026-43499`/`hu` 与 `.orig` 备份 |
 | `patches/EBG-AN00-enotty-gate.patch` | 本地重编的 ENOTTY 重试门（基于 `qwe28256/IonStack-HW@f4bca6e`） |
+| `android/` | 手机端 APK（Shizuku 授权，设备上跑完整流程），见 `docs/APP.md` |
 | `LICENSE` | Apache-2.0（原创部分） |
 | `NOTICE` | 第三方引用声明（不打包） |
 
@@ -96,6 +97,20 @@ bash ebg-temproot.sh --force-offsets  # 跳过机型/内核 build 闸门（换�
 adb shell su -c id                    # uid=0(root)
 adb shell /debug_ramdisk/magisk -v    # 31.1:MAGISK:R
 ```
+
+### 4) 手机端 APK（不接电脑）
+
+`android/` 是同一套流程的 Android 端实现：用 **Shizuku** 拿到 shell（uid 2000）后，
+在手机上完成闸门 → KASLR → 提权 → 偏移自检 → Magisk 安装。
+
+```bash
+cd android && ./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+构建时会把 `_ebg/IonStack-EBG-main/repro` 下的设备端组件打进 APK assets
+（仓库仍不打包第三方二进制）。使用前先在 Shizuku 里启动服务并授权；重启后
+Shizuku 服务同样需要重新启动。细节、限制与自动化参数见 `docs/APP.md`。
 
 ### 注意
 
