@@ -23,8 +23,13 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
 3. KASLR 泄露：`LD_PRELOAD=slideonly.so FOPS_PAGE_DRY_RUN=1 /system/bin/true`，解析 `base=`
 4. 提权：后台 setsid 启动 exploit，5s 轮询 `hu -c id`；命中 ENOTTY 重试门时同 boot 再试（最多 3 次）
 5. 自检：`hu -f` 跑 kallsyms 脚本，Kotlin 侧算 5 个符号偏移是否与 `ANCHORS` 一致
-6. Magisk：`magisk-43499-device.sh up` → 轮询 `/debug_ramdisk/magisk -v` → 写 su 策略（uid 2000）
-7. 验收：`hu` / `su -c id` / `magisk -v` / tmpfs 挂载
+6. Magisk：`hu -f launch_setup.sh` 以 **root** 启动 `magisk-43499-device.sh up`
+   （setup.sh 要写 `/debug_ramdisk`、`/dev/.hagisk_dev`，以 shell 跑会报「需要 root 权限」）
+   → 轮询 `/debug_ramdisk/magisk -v` → 写 su 策略（uid 2000）；已在运行时只补策略、不重装
+7. 验收：`hu` / `/debug_ramdisk/su -c id` / `magisk -v` / tmpfs 挂载
+
+> 验收用绝对路径 `/debug_ramdisk/su`：Shizuku 的进程在独立 mount namespace 里，
+> 看不到 magiskd 注入的 `su`（adb shell 能看到，Shizuku shell 看不到）
 
 ## 2. 构建
 
@@ -76,6 +81,10 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
   用回 `.orig` 时必须关掉重试（否则同 boot 重打有 panic 风险）。
 - 应用用 `Shizuku.newProcess`（API 12.2.0 提供，13.x 已移除）；服务端 13.x 仍支持该事务。
 - 前台服务只是防止切后台被杀，跑之前请保持屏幕解锁状态。
+- 同 boot 重试只对 ENOTTY 门开放；实测偶发重试时内核 panic 自动重启（等同手动重启，不算额外损失）。
+- 实测（2026-12-15，同一个 boot 内分两次运行验证）：
+  `偏移自检: 5/5 MATCH`、`hu: uid=0`、`magisk: 31.1:MAGISK:R`、
+  `su: uid=0`、`permiss.: MOUNT_OK`。
 
 ## 6. 声明
 

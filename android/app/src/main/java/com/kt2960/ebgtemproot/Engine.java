@@ -318,9 +318,11 @@ public final class Engine {
         }
 
         step("验收");
-        String su = sh("su -c id").trim();
+        // Shizuku 起的进程在独立 mount namespace 里，看不到 magiskd 注入的 su 路径，
+        // 所以这里用绝对路径 /debug_ramdisk/su
+        String su = sh("/debug_ramdisk/su -c id").trim();
         String mv = sh("/debug_ramdisk/magisk -v").trim();
-        String mnt = sh("su -c 'mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; "
+        String mnt = sh("/debug_ramdisk/su -c 'mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; "
                 + "umount /data/local/tmp/mtc 2>/dev/null; rmdir /data/local/tmp/mtc 2>/dev/null'").trim();
         String hu = sh(RDIR + "/hu -c id").trim();
         log("hu       : " + hu);
@@ -399,6 +401,12 @@ public final class Engine {
     }
 
     private void installMagisk(Context ctx) throws Exception {
+        String running = sh("/debug_ramdisk/magisk -v").trim();
+        if (running.contains(":MAGISK:")) {
+            log("Magisk 已在运行（" + running + "），跳过 live 安装，只补 su 策略");
+            grantSu();
+            return;
+        }
         sh("mkdir -p " + MDIR + "/assets && chmod 755 " + MDIR);
         for (String name : MAGISK_BIN) {
             pushAsset(ctx, "payload/magisk-adb/" + name, MDIR + "/" + name, 0755);
@@ -408,8 +416,15 @@ public final class Engine {
         }
         pushAsset(ctx, "payload/magisk-adb/setup.sh", MDIR + "/setup.sh", 0755);
 
-        sh("chmod -R 755 " + MDIR + "; mkdir -p /dev/.hagisk_dev; chmod 777 /dev/.hagisk_dev");
-        log(sh("setsid sh " + MDIR + "/setup.sh up > /data/local/tmp/oc_setup.log 2>&1 < /dev/null & echo LAUNCHED").trim());
+        // setup.sh 要写 /debug_ramdisk、/dev/.hagisk_dev，必须以 root 身份启动（hu 中继），
+        // 直接以 shell 跑会报「需要 root 权限：请先执行 adb root」
+        String launch = "#!/system/bin/sh\n"
+                + "chmod -R 755 " + MDIR + "\n"
+                + "mkdir -p /dev/.hagisk_dev; chmod 777 /dev/.hagisk_dev\n"
+                + "setsid sh " + MDIR + "/setup.sh up > /data/local/tmp/oc_setup.log 2>&1 < /dev/null &\n"
+                + "echo LAUNCHED\n";
+        Shell.write(RDIR + "/launch_setup.sh", launch, 0755);
+        log(sh(RDIR + "/hu -f " + RDIR + "/launch_setup.sh").trim());
 
         String magic = "";
         String last = "";
@@ -430,7 +445,10 @@ public final class Engine {
             throw new Abort("Magisk 安装失败，见 /data/local/tmp/oc_setup.log");
         }
         log("magisk: " + magic);
+        grantSu();
+    }
 
+    private void grantSu() throws Exception {
         String grant = "#!/system/bin/sh\n"
                 + "M=/debug_ramdisk/magisk\n"
                 + "$M --sqlite \"INSERT OR REPLACE INTO policies(uid,policy,until,logging,notification) VALUES(2000,2,0,1,1)\"\n"

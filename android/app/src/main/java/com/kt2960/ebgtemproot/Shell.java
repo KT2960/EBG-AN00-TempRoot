@@ -17,7 +17,7 @@ import rikka.shizuku.ShizukuRemoteProcess;
 final class Shell {
 
     private static final String[] ENV = {
-            "PATH=/system/bin:/system/xbin:/sbin",
+            "PATH=/debug_ramdisk:/system/bin:/system/xbin:/sbin",
             "HOME=/data/local/tmp",
             "TMPDIR=/data/local/tmp",
     };
