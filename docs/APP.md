@@ -92,6 +92,13 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
   用回 `.orig` 时必须关掉重试（否则同 boot 重打有 panic 风险）。
 - 应用用 `Shizuku.newProcess`（API 12.2.0 提供，13.x 已移除）；服务端 13.x 仍支持该事务。
 - 前台服务只是防止切后台被杀，跑之前请保持屏幕解锁状态。
+- **首次 live 安装 Magisk 会重启 zygote/system_server**：setup.sh 执行到一半时系统会杀掉所有应用进程，
+  包括本应用（日志停在 `LAUNCHED`，没有提示）。Magisk 装好后**重新打开应用再点「开始」**，
+  会走「已有存活的 root 中继」快路径（幂等），补写 su 策略并完成验收，约 2 秒。
+  这是实测（2026-12-16）的新鲜 boot + Shizuku shell(2000) 完整路径。
+- 不要在 exploit 环境里设 `umask 077`：root 中继和它启动的 magiskd 会继承，
+  `/debug_ramdisk/.magisk` 变成 0700，shell 侧的 `magisk`/`su` 会报
+  `Cannot connect to daemon: Permission denied`。只对 run.out 单独 chmod 600。
 - 同 boot 重试只对 ENOTTY 门开放；实测偶发重试时内核 panic 自动重启（等同手动重启，不算额外损失）。
 - 实测（2026-12-15，同一个 boot 内分两次运行验证）：
   `偏移自检: 5/5 MATCH`、`hu: uid=0`、`magisk: 31.1:MAGISK:R`、

@@ -309,9 +309,11 @@ public final class Engine {
                 if (attempt > 1) {
                     log("ENOTTY 重试门：同 boot 第 " + attempt + " 次尝试");
                 }
-                sh("rm -f " + RUN_OUT);
+                sh("rm -f " + RUN_OUT + " && : > " + RUN_OUT + " && chmod 600 " + RUN_OUT);
+                // 注意：不要给 exploit 进程设 umask 077 —— root 中继/magiskd 会继承，
+                // 导致 /debug_ramdisk/.magisk 变成 0700，shell(2000) 的 su/magisk 连不上 daemon。
                 String inner = "echo $$ > " + RDIR + "/exploit.pid; " + env + " /system/bin/true";
-                String launch = "umask 077; cd " + RDIR + "; nohup setsid sh -c '" + inner + "' > " + RUN_OUT
+                String launch = "cd " + RDIR + "; nohup setsid sh -c '" + inner + "' >> " + RUN_OUT
                         + " 2>&1 < /dev/null & echo LAUNCHED";
                 log(sh(launch).trim());
                 log("（提权中，每 5s 轮询 hu）");
@@ -478,6 +480,7 @@ public final class Engine {
         // 目录保留 shell 属主（root 可读），只去掉组/其他权限；/dev/.hagisk_dev 收紧为 root 0700。
         // 注：hu 主通道是抽象 socket(SO_PEERCRED)，这里只收紧文件回退通道与 staging 目录权限。
         String launch = "#!/system/bin/sh\n"
+                + "umask 022\n"
                 + "set -e\n"
                 + "chmod -R go-rwx " + MDIR + "\n"
                 + "mkdir -p /dev/.hagisk_dev && chmod 700 /dev/.hagisk_dev && chown 0:0 /dev/.hagisk_dev\n"
