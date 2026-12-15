@@ -35,6 +35,8 @@ public class MainActivity extends Activity implements Engine.Sink {
     private final ExecutorService probe = Executors.newSingleThreadExecutor();
     private TextView tvShizuku;
     private TextView tvShell;
+    private TextView tvRoot;
+    private TextView tvMagisk;
     private TextView tvDevice;
     private TextView tvKernel;
     private TextView tvBoot;
@@ -64,6 +66,8 @@ public class MainActivity extends Activity implements Engine.Sink {
 
         tvShizuku = findViewById(R.id.tvShizuku);
         tvShell = findViewById(R.id.tvShell);
+        tvRoot = findViewById(R.id.tvRoot);
+        tvMagisk = findViewById(R.id.tvMagisk);
         tvDevice = findViewById(R.id.tvDevice);
         tvKernel = findViewById(R.id.tvKernel);
         tvBoot = findViewById(R.id.tvBoot);
@@ -249,15 +253,43 @@ public class MainActivity extends Activity implements Engine.Sink {
             Shell.Result krel = Shell.run("uname -r", 20000);
             Shell.Result boot = Shell.run("cut -d' ' -f1 /proc/uptime; "
                     + "test -e /data/local/tmp/.cve_miscfops_poison && echo POISON || echo CLEAN", 20000);
+            Shell.Result hu = Shell.run(Engine.RDIR + "/hu -c id", 15000);
+            Shell.Result su = Shell.run("/debug_ramdisk/su -c id", 15000);
+            Shell.Result mag = Shell.run("/debug_ramdisk/magisk -v", 15000);
+            final String rootText;
+            final boolean rootOk;
+            if (hu.out.contains("uid=0")) {
+                rootText = "已获取（hu 中继存活）" + suffixUid(hu.out);
+                rootOk = true;
+            } else if (su.out.contains("uid=0")) {
+                rootText = "已获取（su 可用，hu 中继已不在）" + suffixUid(su.out);
+                rootOk = true;
+            } else {
+                rootText = "未获取（点「开始」按需提权；每 boot 仅一次）";
+                rootOk = false;
+            }
+            String m = mag.out.trim().replace("\n", " ");
+            final String magText = m.contains(":MAGISK:") ? m : "未安装（重启后失效，需要重装）";
+            final boolean magOk = m.contains(":MAGISK:");
             main.post(() -> {
-                android.util.Log.i("EbgRoot", "probe id=" + id.trim() + " model=" + model.out.trim() + " kernel=" + krel.trim());
+                android.util.Log.i("EbgRoot", "probe id=" + id.trim() + " model=" + model.out.trim() + " kernel=" + krel.trim()
+                        + " root=" + rootText + " magisk=" + magText);
                 tvShell.setText(id.trim());
+                tvRoot.setText(rootText);
+                tvRoot.setTextColor(getColor(rootOk ? R.color.accent : R.color.muted));
+                tvMagisk.setText(magText);
+                tvMagisk.setTextColor(getColor(magOk ? R.color.accent : R.color.muted));
                 tvDevice.setText(model.out.replace("\n", " · ").trim());
                 tvKernel.setText(krel.trim());
                 String b = boot.out.trim().replace("\n", "  ");
                 tvBoot.setText(b);
             });
         });
+    }
+
+    private static String suffixUid(String idOut) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("uid=0\\(\\w+\\)").matcher(idOut);
+        return m.find() ? " · " + m.group() : "";
     }
 
     private void toast(String s) {

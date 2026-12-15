@@ -50,7 +50,8 @@ cd android
 
 1. 装 Shizuku（`moe.shizuku.privileged.api`），用 adb / 无线调试把它的服务启动起来
 2. 打开本应用 → 右上「授权」→ 在 Shizuku 弹窗里允许
-3. 看状态卡：应显示 `uid=2000(shell)`、机型 EBG-AN00、内核 5.10.43、本 boot 状态 `CLEAN`
+3. 看状态卡：应显示 `uid=2000(shell)`、**Root 状态**（`已获取（hu 中继存活）` / `已获取（su 可用）` / `未获取`）、
+   机型 EBG-AN00、内核 5.10.43、本 boot 状态 `CLEAN`、**Magisk 版本**（`31.1:MAGISK:R` 或 `未安装`）
 4. 点「开始（一键临时 root）」；Magisk 开关默认开
 5. 完成后日志末尾应出现 `hu: uid=0`、`su: uid=0`、`magisk: 31.1:MAGISK:R`、`MOUNT_OK`
 
