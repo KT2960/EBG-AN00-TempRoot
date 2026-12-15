@@ -15,6 +15,8 @@
     <string name="start">开始（一键临时 root）</string>
     <string name="reboot">重启</string>
     <string name="log_title">运行日志</string>
+    <string name="expand_log">放大日志</string>
+    <string name="restore_log">还原界面</string>
     <string name="copy_log">复制日志</string>
     <string name="clear_log">清空</string>
     <string name="refresh">刷新状态</string>

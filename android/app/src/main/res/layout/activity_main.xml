@@ -23,6 +23,7 @@
         android:textSize="12sp" />
 
     <LinearLayout
+        android:id="@+id/cardStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
@@ -199,13 +200,28 @@
             android:text="@string/reboot" />
     </LinearLayout>
 
-    <TextView
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="@string/log_title"
-        android:textColor="@color/muted"
-        android:textSize="11sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/log_title"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnExpandLog"
+            style="@style/GhostButton"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:text="@string/expand_log" />
+    </LinearLayout>
 
     <ScrollView
         android:id="@+id/logScroll"

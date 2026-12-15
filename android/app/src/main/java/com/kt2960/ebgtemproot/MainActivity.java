@@ -43,6 +43,9 @@ public class MainActivity extends Activity implements Engine.Sink {
     private TextView tvPhase;
     private TextView tvLog;
     private ScrollView logScroll;
+    private View cardStatus;
+    private Button btnExpandLog;
+    private boolean logExpanded;
     private Button btnStart;
     private Button btnGrant;
     private Switch swMagisk;
@@ -78,6 +81,9 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnGrant = findViewById(R.id.btnGrant);
         swMagisk = findViewById(R.id.swMagisk);
 
+        cardStatus = findViewById(R.id.cardStatus);
+        btnExpandLog = findViewById(R.id.btnExpandLog);
+        btnExpandLog.setOnClickListener(v -> toggleLogExpanded());
         tvLog.setMovementMethod(new ScrollingMovementMethod());
 
         btnStart.setOnClickListener(v -> startRun());
@@ -285,6 +291,16 @@ public class MainActivity extends Activity implements Engine.Sink {
                 tvBoot.setText(b);
             });
         });
+    }
+
+    /** 放大日志：收起状态卡，把日志区扩到接近整屏；再点还原。 */
+    private void toggleLogExpanded() {
+        logExpanded = !logExpanded;
+        cardStatus.setVisibility(logExpanded ? View.GONE : View.VISIBLE);
+        btnExpandLog.setText(logExpanded ? R.string.restore_log : R.string.expand_log);
+        if (logExpanded) {
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
     private static String suffixUid(String idOut) {
