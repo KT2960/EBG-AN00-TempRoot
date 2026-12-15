@@ -9,12 +9,24 @@ val upstream = (findProperty("upstream") as String?)?.let { file(it) }
     ?: file(System.getenv("EBG_REPO") ?: rootProject.projectDir.resolve("../_ebg/IonStack-EBG-main/repro").path)
 val payloadAssets = layout.buildDirectory.dir("payload-assets")
 
+val payloadBins = listOf("magisk", "magisk32", "magiskboot", "magiskinit", "magiskpolicy", "busybox")
+val payloadSh = listOf(
+    "addon.d.sh", "app_functions.sh", "boot_patch.sh", "module_installer.sh",
+    "uninstaller.sh", "util_functions.sh"
+)
+val requiredPayload = listOf(
+    "bin/cve-2026-43499", "bin/hu", "bin/slide-ebg.so",
+    "payload/magisk-43499-device.sh"
+) + payloadBins.map { "payload/magisk-payload/arm64-v8a/$it" } +
+    payloadSh.map { "payload/magisk-payload/assets/$it" }
+
 val syncPayload = tasks.register<Copy>("syncPayload") {
     doFirst {
-        if (!upstream.resolve("bin/cve-2026-43499").isFile) {
+        val missing = requiredPayload.filter { !upstream.resolve(it).isFile }
+        if (missing.isNotEmpty()) {
             throw GradleException(
-                "缺少设备端组件：" + upstream + "\n先按 README §2 克隆上游：" +
-                    " git clone https://github.com/WM-BT/IonStack-EBG _ebg/IonStack-EBG-main"
+                "缺少设备端组件（" + upstream + "）：" + missing.joinToString(", ") + "\n" +
+                    "先按 README §2 克隆上游：git clone https://github.com/WM-BT/IonStack-EBG _ebg/IonStack-EBG-main"
             )
         }
     }

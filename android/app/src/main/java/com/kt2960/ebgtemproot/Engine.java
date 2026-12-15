@@ -6,14 +6,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStreamWriter;
 import java.math.BigInteger;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +37,10 @@ public final class Engine {
 
     static final String RDIR = "/data/local/tmp/ebg-app";
     static final String MDIR = "/data/local/tmp/magisk-adb";
+    /** root 属主、0700 的脚本存放目录：写入后由 root 拷贝到此处再执行。 */
+    private static final String RROOT = "/data/local/tmp/ebg-root";
     private static final String POISON = "/data/local/tmp/.cve_miscfops_poison";
+    private static final String POISON_BOOT_TOLERANCE_SEC = "5";
     private static final String RUN_OUT = "/data/local/tmp/run.out";
 
     private static final String EXPECT_MODEL = "EBG-AN00";
@@ -82,12 +84,17 @@ public final class Engine {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final List<String> buffer = new CopyOnWriteArrayList<>();
+    private final ArrayDeque<String> buffer = new ArrayDeque<>();
+    private final Object bufferLock = new Object();
+    private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.US);
     private final List<Sink> sinks = new CopyOnWriteArrayList<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile String phase = "空闲";
-    private volatile FileOutputStream logFile;
     private volatile OutputStreamWriter logWriter;
+    /** 本轮流程中 Shizuku 进程本身是否就是 root（uid=0）。 */
+    private boolean rootViaShell;
+    /** 本轮流程中是否有存活的 hu root 中继。 */
+    private boolean rootViaHu;
 
     private Engine() {
     }
@@ -98,10 +105,6 @@ public final class Engine {
 
     String phase() {
         return phase;
-    }
-
-    List<String> snapshot() {
-        return new ArrayList<>(buffer);
     }
 
     void attach(Sink sink) {
@@ -115,38 +118,51 @@ public final class Engine {
     }
 
     void clearLog() {
-        buffer.clear();
-        notifyLog("— 日志已清空 —");
+        synchronized (bufferLock) {
+            buffer.clear();
+        }
+        log("— 日志已清空 —");
     }
 
     public String logText() {
-        StringBuilder sb = new StringBuilder();
-        for (String l : buffer) {
-            sb.append(l).append('\n');
+        synchronized (bufferLock) {
+            StringBuilder sb = new StringBuilder();
+            for (String l : buffer) {
+                sb.append(l).append('\n');
+            }
+            return sb.toString();
         }
-        return sb.toString();
     }
 
     /** 重启设备：每个 boot 只允许打一次链，本 boot 有残留时必须重启。 */
     void reboot() {
-        worker.execute(() -> {
-            log(">> 重启设备…");
-            Shell.run("reboot", 8000);
-            main.post(() -> {
-                for (Sink s : sinks) {
-                    s.onPhase("重启中（开机后请重新打开本应用）", false);
-                }
-            });
-        });
-    }
-
-    void start(Context ctx, boolean installMagisk, boolean forceOffsets) {
-        if (!running.compareAndSet(false, true)) {
-            log("!! 已有任务在运行");
+        if (running.get()) {
+            log("!! 有任务在运行，不能重启");
             return;
         }
+        new Thread(() -> {
+            log(">> 重启设备…");
+            Shell.Result r = Shell.run("reboot", 8000);
+            boolean rejected = r.error == null && !r.timedOut && (r.code != 0 || !r.out.trim().isEmpty());
+            if (rejected) {
+                log("!! 重启失败: " + Shell.errText(r));
+                setPhase("重启失败", false);
+            } else {
+                // 无响应通常是设备已经开始重启
+                setPhase("重启中（开机后请重新打开本应用）", false);
+            }
+        }, "reboot").start();
+    }
+
+    boolean start(Context ctx, boolean installMagisk, boolean forceOffsets) {
+        if (!running.compareAndSet(false, true)) {
+            log("!! 已有任务在运行");
+            return false;
+        }
         final Context app = ctx.getApplicationContext();
-        buffer.clear();
+        synchronized (bufferLock) {
+            buffer.clear();
+        }
         openLogFile(app);
         setPhase("准备", true);
         worker.execute(() -> {
@@ -160,9 +176,9 @@ public final class Engine {
                 log("!! 异常: " + t);
                 Log.e(TAG, "chain failed", t);
             } finally {
+                closeLogFile();
                 running.set(false);
                 setPhase(ok ? "完成" : "失败", false);
-                closeLogFile();
                 final boolean result = ok;
                 main.post(() -> {
                     for (Sink s : sinks) {
@@ -171,11 +187,15 @@ public final class Engine {
                 });
             }
         });
+        return true;
     }
 
     // ---------------------------------------------------------------- pipeline
 
     private void chain(Context ctx, boolean installMagisk, boolean force) throws Exception {
+        rootViaShell = false;
+        rootViaHu = false;
+
         step("1/6 环境检查");
         if (!Shizuku.pingBinder()) {
             throw new Abort("Shizuku 服务未运行：请先在 Shizuku 应用里启动服务，再回来点开始");
@@ -186,9 +206,9 @@ public final class Engine {
 
         String id = sh("id").trim();
         log("shell: " + id);
-        boolean alreadyRoot = id.contains("uid=0");
-        if (alreadyRoot) {
-            log("（Shizuku 以 root 运行，跳过提权阶段）");
+        rootViaShell = id.contains("uid=0");
+        if (rootViaShell) {
+            log("（Shizuku 以 root 运行：跳过提权，自检/Magisk 直接走 root shell）");
         } else if (!id.contains("uid=2000")) {
             throw new Abort("Shizuku 运行身份不是 shell(2000)，无法执行本次利用：" + id);
         }
@@ -203,7 +223,7 @@ public final class Engine {
         log("内核: " + krel + "  build: " + kv);
         log("本 boot uptime: " + uptime + "s");
 
-        boolean gate = model.contains(EXPECT_MODEL) && krel.equals(EXPECT_KREL) && EXPECT_KBUILD.equals(kiso);
+        boolean gate = model.equals(EXPECT_MODEL) && krel.equals(EXPECT_KREL) && EXPECT_KBUILD.equals(kiso);
         if (!gate) {
             log("!! 闸门不匹配：期望 " + EXPECT_MODEL + " / " + EXPECT_KREL + " / " + EXPECT_KBUILD
                     + "，实测 " + model + " / " + krel + " / " + (kiso == null ? "?" : kiso));
@@ -215,28 +235,36 @@ public final class Engine {
             log("闸门: 通过（与偏移表基线一致）");
         }
 
-        if (!alreadyRoot) {
-            if (Shell.exists(POISON)) {
-                throw new Abort("本 boot 已打过链（" + POISON + " 残留），继续只会在 panic 边缘反复失败：请先重启设备");
-            }
-            sh("rm -f " + RUN_OUT + " " + RDIR + "/slideout.log");
-        }
-
         step("2/6 推送设备端组件");
-        sh("mkdir -p " + RDIR + " && chmod 755 " + RDIR);
+        sh("mkdir -p " + RDIR + " && chmod 700 " + RDIR);
         for (String name : CVE_ASSETS) {
             pushAsset(ctx, "payload/" + name,
                     RDIR + ("cve-2026-43499".equals(name) ? "/cve_ebg.so" : "slide-ebg.so".equals(name) ? "/slideonly.so" : "/hu"),
-                    0755);
+                    0700);
+        }
+
+        boolean alreadyRoot = rootViaShell;
+        if (!alreadyRoot) {
+            String relay = sh(RDIR + "/hu -c id");
+            if (relay.contains("uid=0")) {
+                log("已有存活的 root 中继（hu: " + relay.trim() + "），跳过提权阶段");
+                alreadyRoot = true;
+                rootViaHu = true;
+            }
         }
 
         String base = null;
-        String relay = sh(RDIR + "/hu -c id");
-        if (!alreadyRoot && relay.contains("uid=0")) {
-            log("已有存活的 root 中继（hu: " + relay.trim() + "），跳过提权阶段");
-            alreadyRoot = true;
-        }
         if (!alreadyRoot) {
+            if (deviceExists(POISON)) {
+                if (isPoisonStale()) {
+                    log("清理上次 boot 的 poison 残留（mtime 早于本次开机时间）");
+                    sh("rm -f '" + POISON + "'");
+                } else {
+                    throw new Abort("本 boot 已打过链（" + POISON + " 残留），继续只会在 panic 边缘反复失败：请先重启设备");
+                }
+            }
+            sh("rm -f " + RUN_OUT + " " + RDIR + "/slideout.log " + RDIR + "/exploit.pid");
+
             step("3/6 KASLR 泄露（slide 干跑）");
             String out = sh("cd " + RDIR + "; HKIP_GATE_PATH_ENV=/data/local/tmp/.hkip_oc FOPS_PAGE_DRY_RUN=1 "
                     + "LD_PRELOAD=" + RDIR + "/slideonly.so /system/bin/true > " + RDIR + "/slideout.log 2>&1; "
@@ -253,8 +281,6 @@ public final class Engine {
             String env = "LD_PRELOAD=" + RDIR + "/cve_ebg.so EXP_LOG=1 ROOTSVC=1 SVC_SID=73 SVC_FINAL_INIT=1 "
                     + "SVC_CTX_NAME=off EXPLOIT_ATTEMPTS=2 SVC_PERM=1 SKIP_CGROUP=1 SKIP_HU=1 NO_KEEPER=1 "
                     + "SLIDE_BASE=0x" + base;
-            String launch = "cd " + RDIR + "; nohup setsid sh -c '" + env + " /system/bin/true' > " + RUN_OUT
-                    + " 2>&1 < /dev/null & echo LAUNCHED";
             boolean rooted = false;
             // ENOTTY 重试门（patches/EBG-AN00-enotty-gate.patch）：payload 页被零页时
             // 同 boot 重打是安全的，允许再试两次；其它失败模式会 poison，必须重启。
@@ -263,6 +289,9 @@ public final class Engine {
                     log("ENOTTY 重试门：同 boot 第 " + attempt + " 次尝试");
                 }
                 sh("rm -f " + RUN_OUT);
+                String inner = "echo $$ > " + RDIR + "/exploit.pid; " + env + " /system/bin/true";
+                String launch = "cd " + RDIR + "; nohup setsid sh -c '" + inner + "' > " + RUN_OUT
+                        + " 2>&1 < /dev/null & echo LAUNCHED";
                 log(sh(launch).trim());
                 log("（提权中，每 5s 轮询 hu）");
                 boolean retryAllowed = false;
@@ -272,13 +301,14 @@ public final class Engine {
                     if (r.contains("uid=0")) {
                         log("root OK @" + (i * 5) + "s: " + r.trim());
                         rooted = true;
+                        rootViaHu = true;
                         break;
                     }
                     if (i % 6 == 0) {
                         String tail = sh("tail -c 400 " + RUN_OUT).trim();
                         log("  [" + (i * 5) + "s] " + (tail.isEmpty() ? "（无输出）" : tail.replace("\n", " | ")));
                     }
-                    if (Shell.exists(POISON)) {
+                    if (deviceExists(POISON)) {
                         break;
                     }
                     if (sh("grep -c 'leaving retry gate open' " + RUN_OUT + " 2>/dev/null").trim().matches("[1-9]")) {
@@ -289,11 +319,12 @@ public final class Engine {
                         break;
                     }
                 }
-                if (rooted) {
+                if (rooted || !retryAllowed) {
                     break;
                 }
-                if (!retryAllowed) {
-                    break;
+                // 等上一轮 exploit 进程退出，避免两个实例并发争抢内核对象
+                if (attempt < 3 && !waitPidGone(RDIR + "/exploit.pid", 15000)) {
+                    throw new Abort("上一轮 exploit 进程仍未退出，放弃同 boot 重试");
                 }
             }
             if (!rooted) {
@@ -306,12 +337,14 @@ public final class Engine {
         step("5/6 能力 + 偏移自检");
         boolean offsetsOk = selfCheck(force);
 
+        boolean magiskExpected = false;
         if (installMagisk) {
             if (!offsetsOk && !force) {
                 log("!! 偏移与基线不一致，跳过 Magisk 安装（继续写内核风险高）");
             } else {
                 step("6/6 Magisk 31.1 live 安装 + su 授权");
                 installMagisk(ctx);
+                magiskExpected = true;
             }
         } else {
             log("（未勾选安装 Magisk，跳过）");
@@ -324,18 +357,21 @@ public final class Engine {
         String mv = sh("/debug_ramdisk/magisk -v").trim();
         String mnt = sh("/debug_ramdisk/su -c 'mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; "
                 + "umount /data/local/tmp/mtc 2>/dev/null; rmdir /data/local/tmp/mtc 2>/dev/null'").trim();
-        String hu = sh(RDIR + "/hu -c id").trim();
+        String hu = rootViaShell ? "（Shizuku 以 root 运行，无 hu 中继）" : sh(RDIR + "/hu -c id").trim();
         log("hu       : " + hu);
         log("su       : " + su);
         log("magisk   : " + mv);
         log("permiss. : " + mnt);
 
-        boolean magiskOk = !installMagisk || su.contains("uid=0");
-        if (!hu.contains("uid=0")) {
+        boolean rootOk = rootViaShell || rootViaHu || hu.contains("uid=0");
+        if (!rootOk) {
             throw new Abort("提权通道未生效，日志见上");
         }
-        if (!magiskOk) {
-            throw new Abort("Magisk 未就绪（su 不可用）：看 /data/local/tmp/oc_setup.log");
+        if (magiskExpected) {
+            boolean magiskOk = su.contains("uid=0") && mv.contains(":MAGISK:") && mnt.contains("MOUNT_OK");
+            if (!magiskOk) {
+                throw new Abort("验收未通过：需要 su=uid=0、magisk 版本行、MOUNT_OK（看 /data/local/tmp/oc_setup.log）");
+            }
         }
         log("");
         log("== 完成：root 仅存在于内存，重启后消失 ==");
@@ -344,18 +380,18 @@ public final class Engine {
     private boolean selfCheck(boolean force) throws Exception {
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
+        sb.append("OLD_KPTR=$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null)\n");
+        sb.append("[ -n \"$OLD_KPTR\" ] && echo 0 > /proc/sys/kernel/kptr_restrict\n");
+        sb.append("trap '[ -n \"$OLD_KPTR\" ] && echo \"$OLD_KPTR\" > /proc/sys/kernel/kptr_restrict' EXIT\n");
         sb.append("echo \"id=$(id)\"\n");
         sb.append("mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; ");
         sb.append("umount /data/local/tmp/mtc 2>/dev/null; rmdir /data/local/tmp/mtc 2>/dev/null\n");
-        sb.append("echo 0 > /proc/sys/kernel/kptr_restrict\n");
         sb.append("echo \"TEXT=$(grep -m1 ' _text$' /proc/kallsyms | cut -d' ' -f1)\"\n");
         for (String[] a : ANCHORS) {
             sb.append("echo \"SYM ").append(a[0]).append(" $(grep -m1 ' ").append(a[0])
                     .append("$' /proc/kallsyms | cut -d' ' -f1)\"\n");
         }
-        Shell.write(RDIR + "/selfcheck.sh", sb.toString(), 0755);
-
-        String out = sh(RDIR + "/hu -f " + RDIR + "/selfcheck.sh");
+        String out = runRootScript("selfcheck.sh", sb.toString());
         log(out.trim());
 
         String text = null;
@@ -371,8 +407,8 @@ public final class Engine {
                 }
             }
         }
-        if (text == null || text.isEmpty() || text.matches("0+")) {
-            log("!! 拿不到 _text（kallsyms 仍受限），跳过偏移比对");
+        if (text == null || text.isEmpty() || text.matches("0+") || !text.matches("[0-9a-fA-F]+")) {
+            log("!! 拿不到 _text（kallsyms 仍受限或输出异常），跳过偏移比对");
             return false;
         }
         BigInteger base = new BigInteger(text, 16);
@@ -381,8 +417,8 @@ public final class Engine {
         for (String[] a : ANCHORS) {
             total++;
             String addr = syms.get(a[0]);
-            if (addr == null || addr.isEmpty()) {
-                log(String.format(Locale.US, "  %-20s <缺失>  MISMATCH（期望 0x%s）", a[0], a[1]));
+            if (addr == null || !addr.matches("[0-9a-fA-F]+")) {
+                log(String.format(Locale.US, "  %-20s <缺失/非法>  MISMATCH（期望 0x%s）", a[0], a[1]));
                 continue;
             }
             String off = new BigInteger(addr, 16).subtract(base).toString(16);
@@ -416,15 +452,15 @@ public final class Engine {
         }
         pushAsset(ctx, "payload/magisk-adb/setup.sh", MDIR + "/setup.sh", 0755);
 
-        // setup.sh 要写 /debug_ramdisk、/dev/.hagisk_dev，必须以 root 身份启动（hu 中继），
-        // 直接以 shell 跑会报「需要 root 权限：请先执行 adb root」
+        // setup.sh 要写 /debug_ramdisk、/dev/.hagisk_dev，必须以 root 身份启动。
+        // 用 root 拷贝到 0700 目录后执行，并把 /dev/.hagisk_dev 收紧为 root 0700
+        // （777 会让任意应用能写 su.cmd 指挥 root relay）。
         String launch = "#!/system/bin/sh\n"
-                + "chmod -R 755 " + MDIR + "\n"
-                + "mkdir -p /dev/.hagisk_dev; chmod 777 /dev/.hagisk_dev\n"
+                + "chown -R 0:0 " + MDIR + " && chmod -R 700 " + MDIR + "\n"
+                + "mkdir -p /dev/.hagisk_dev && chmod 700 /dev/.hagisk_dev && chown 0:0 /dev/.hagisk_dev\n"
                 + "setsid sh " + MDIR + "/setup.sh up > /data/local/tmp/oc_setup.log 2>&1 < /dev/null &\n"
                 + "echo LAUNCHED\n";
-        Shell.write(RDIR + "/launch_setup.sh", launch, 0755);
-        log(sh(RDIR + "/hu -f " + RDIR + "/launch_setup.sh").trim());
+        log(runRootScript("launch_setup.sh", launch).trim());
 
         String magic = "";
         String last = "";
@@ -453,11 +489,31 @@ public final class Engine {
                 + "M=/debug_ramdisk/magisk\n"
                 + "$M --sqlite \"INSERT OR REPLACE INTO policies(uid,policy,until,logging,notification) VALUES(2000,2,0,1,1)\"\n"
                 + "$M --sqlite \"SELECT uid,policy FROM policies\"\n";
-        Shell.write(RDIR + "/grant.sh", grant, 0755);
-        log(sh(RDIR + "/hu -f " + RDIR + "/grant.sh").trim());
+        String out = runRootScript("grant.sh", grant);
+        log(out.trim());
+        if (!out.contains("uid=2000|policy=2")) {
+            throw new Abort("su 策略写入失败：policies 表里没有 uid=2000");
+        }
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** 把脚本内容写到 shell 侧，再由 root 拷进 0700 的 RROOT 并执行。 */
+    private String runRootScript(String name, String content) throws Abort {
+        try {
+            Shell.write(RDIR + "/" + name, content, 0700);
+        } catch (Exception e) {
+            throw new Abort("写入脚本 " + name + " 失败: " + e.getMessage());
+        }
+        String cmd = "mkdir -p " + RROOT + " && chmod 700 " + RROOT + " && chown 0:0 " + RROOT
+                + " && cp " + RDIR + "/" + name + " " + RROOT + "/" + name
+                + " && chmod 700 " + RROOT + "/" + name + " && chown 0:0 " + RROOT + "/" + name
+                + " && sh " + RROOT + "/" + name;
+        if (rootViaShell) {
+            return sh(cmd);
+        }
+        return sh(RDIR + "/hu -c '" + cmd + "'");
+    }
 
     private void pushAsset(Context ctx, String assetPath, String dest, int mode) throws Exception {
         try (InputStream in = ctx.getAssets().open(assetPath)) {
@@ -466,12 +522,57 @@ public final class Engine {
         log("  推送 " + dest);
     }
 
+    /** 执行命令；超时或 Shizuku 通信错误直接中止流程（非零退出码由调用方判断）。 */
     private String sh(String cmd) throws Abort {
         Shell.Result r = Shell.run(cmd, 180000);
-        if (r.out.startsWith("!! ")) {
-            throw new Abort("设备端执行失败：" + r.out.trim());
+        if (r.timedOut) {
+            throw new Abort("设备端命令超时（" + cmd + "）");
+        }
+        if (r.error != null) {
+            throw new Abort("设备端执行失败: " + r.error);
         }
         return r.out;
+    }
+
+    private boolean deviceExists(String path) throws Abort {
+        Shell.Result r = Shell.run("test -e '" + path + "' && echo YES || echo NO", 20000);
+        if (r.timedOut || r.error != null) {
+            throw new Abort("无法确认设备文件状态: " + (r.timedOut ? "超时" : r.error));
+        }
+        String t = r.out.trim();
+        if (!t.equals("YES") && !t.equals("NO")) {
+            throw new Abort("无法确认设备文件状态: " + path + " -> " + t);
+        }
+        return t.equals("YES");
+    }
+
+    /** poison 文件 mtime 早于本次开机时间 → 上个 boot 的残留，可清理。 */
+    private boolean isPoisonStale() throws Abort {
+        String btimeStr = sh("awk '/^btime/{print $2}' /proc/stat").trim();
+        String mtimeStr = sh("stat -c %Y '" + POISON + "' 2>/dev/null").trim();
+        try {
+            long btime = Long.parseLong(btimeStr);
+            long mtime = Long.parseLong(mtimeStr);
+            return mtime + Long.parseLong(POISON_BOOT_TOLERANCE_SEC) < btime;
+        } catch (NumberFormatException e) {
+            return false; // 读不出来就按本 boot 的残留处理（保守）
+        }
+    }
+
+    private boolean waitPidGone(String pidFile, long timeoutMs) throws Abort {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String pid = sh("cat '" + pidFile + "' 2>/dev/null").trim();
+            if (pid.isEmpty() || !pid.matches("\\d+")) {
+                return true;
+            }
+            String st = sh("kill -0 " + pid + " 2>/dev/null && echo ALIVE || echo DEAD").trim();
+            if ("DEAD".equals(st)) {
+                return true;
+            }
+            sleep(500);
+        }
+        return false;
     }
 
     private static void sleep(long ms) {
@@ -542,31 +643,30 @@ public final class Engine {
         }
         String[] lines = line.split("\n", -1);
         for (String l : lines) {
-            String stamped = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + l;
-            buffer.add(stamped);
-            if (buffer.size() > 4000) {
-                buffer.remove(0);
-            }
-            OutputStreamWriter w = logWriter;
-            if (w != null) {
-                try {
-                    w.write(stamped);
-                    w.write("\n");
-                } catch (Exception ignored) {
+            final String stamped;
+            synchronized (bufferLock) {
+                stamped = timeFmt.format(new Date()) + "  " + l;
+                buffer.addLast(stamped);
+                while (buffer.size() > 4000) {
+                    buffer.removeFirst();
+                }
+                OutputStreamWriter w = logWriter;
+                if (w != null) {
+                    try {
+                        w.write(stamped);
+                        w.write("\n");
+                        w.flush();
+                    } catch (Exception ignored) {
+                    }
                 }
             }
             Log.i(TAG, l);
-            final String out = stamped;
             main.post(() -> {
                 for (Sink s : sinks) {
-                    s.onLog(out);
+                    s.onLog(stamped);
                 }
             });
         }
-    }
-
-    private void notifyLog(String line) {
-        log(line);
     }
 
     private void openLogFile(Context ctx) {
@@ -576,8 +676,10 @@ public final class Engine {
                 return;
             }
             File f = new File(dir, "root_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".log");
-            logFile = new FileOutputStream(f);
-            logWriter = new OutputStreamWriter(logFile);
+            FileOutputStream fos = new FileOutputStream(f);
+            synchronized (bufferLock) {
+                logWriter = new OutputStreamWriter(fos);
+            }
             log("日志文件: " + f.getAbsolutePath());
         } catch (Exception e) {
             Log.w(TAG, "open log failed", e);
@@ -585,15 +687,17 @@ public final class Engine {
     }
 
     private void closeLogFile() {
-        try {
-            OutputStreamWriter w = logWriter;
-            if (w != null) {
+        OutputStreamWriter w;
+        synchronized (bufferLock) {
+            w = logWriter;
+            logWriter = null;
+        }
+        if (w != null) {
+            try {
                 w.flush();
                 w.close();
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
-        logWriter = null;
-        logFile = null;
     }
 }

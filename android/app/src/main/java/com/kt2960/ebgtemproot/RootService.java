@@ -38,12 +38,13 @@ public class RootService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForeground(NOTIF_ID, notification("正在准备…"));
-
         if (Engine.get().isRunning()) {
-            stopSelf();
+            // 已经在跑：保持现有前台通知/唤醒锁/sink，不 stopSelf（stopSelf 会触发 onDestroy release）
+            startForeground(NOTIF_ID, notification(Engine.get().phase()));
             return START_NOT_STICKY;
         }
+        startForeground(NOTIF_ID, notification("正在准备…"));
+
         PowerManager pm = getSystemService(PowerManager.class);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ebg:root");
         wakeLock.setReferenceCounted(false);
@@ -70,7 +71,10 @@ public class RootService extends Service {
             }
         };
         Engine.get().attach(sink);
-        Engine.get().start(this, magisk, force);
+        if (!Engine.get().start(this, magisk, force)) {
+            release();
+            stopSelf();
+        }
         return START_NOT_STICKY;
     }
 
