@@ -10,12 +10,10 @@
     <string name="unknown">—</string>
     <string name="grant">授权</string>
     <string name="opt_magisk">安装 Magisk</string>
-    <string name="opt_force">强制（跳过闸门）</string>
     <string name="start">开始（一键临时 root）</string>
     <string name="reboot">重启</string>
     <string name="log_title">运行日志</string>
     <string name="copy_log">复制日志</string>
     <string name="clear_log">清空</string>
     <string name="refresh">刷新状态</string>
-    <string name="open_shizuku">打开 Shizuku</string>
 </resources>

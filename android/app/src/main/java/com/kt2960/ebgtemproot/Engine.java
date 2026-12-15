@@ -208,7 +208,7 @@ public final class Engine {
             log("!! 闸门不匹配：期望 " + EXPECT_MODEL + " / " + EXPECT_KREL + " / " + EXPECT_KBUILD
                     + "，实测 " + model + " / " + krel + " / " + (kiso == null ? "?" : kiso));
             if (!force) {
-                throw new Abort("内核/固件与偏移表不符，已中止（重算偏移见 AGENTS.md §5；如确知风险可打开「强制」开关）");
+                throw new Abort("内核/固件与偏移表不符，已中止（重算偏移见 AGENTS.md §5）");
             }
             log("（已强制跳过闸门，风险自负）");
         } else {
@@ -395,7 +395,7 @@ public final class Engine {
         }
         log("偏移自检: " + match + "/" + total + (match == total ? " —— 与基线内核一致" : " —— 本表与当前内核不一致"));
         if (match != total && !force) {
-            log("!! 偏移不一致；可用「强制」开关继续（不建议）");
+            log("!! 偏移与基线不一致");
         }
         return match == total;
     }

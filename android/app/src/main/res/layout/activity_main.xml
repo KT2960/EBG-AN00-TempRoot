@@ -136,21 +136,11 @@
 
         <Switch
             android:id="@+id/swMagisk"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:checked="true"
             android:text="@string/opt_magisk"
             android:textColor="@color/text"
-            android:textSize="13sp" />
-
-        <Switch
-            android:id="@+id/swForce"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/opt_force"
-            android:textColor="@color/danger"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -237,12 +227,4 @@
             android:layout_weight="1"
             android:text="@string/refresh" />
     </LinearLayout>
-
-    <Button
-        android:id="@+id/btnOpenShizuku"
-        style="@style/GhostButton"
-        android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:layout_marginTop="8dp"
-        android:text="@string/open_shizuku" />
 </LinearLayout>

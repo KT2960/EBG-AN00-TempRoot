@@ -63,7 +63,8 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
   --ez autostart true --ez magisk true [--ez force true]
 ```
 
-跳过确认弹窗直接开跑；日志同时写 logcat（tag `EbgRoot`）和
+跳过确认弹窗直接开跑；`--ez force true` 仍保留用于调试（界面不提供该开关，日常勿用）。
+日志同时写 logcat（tag `EbgRoot`）和
 `/data/data/com.kt2960.ebgtemproot/files/logs/root_*.log`。
 
 ## 5. 已知限制 / 坑

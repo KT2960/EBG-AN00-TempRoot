@@ -44,8 +44,8 @@ public class MainActivity extends Activity implements Engine.Sink {
     private Button btnStart;
     private Button btnGrant;
     private Switch swMagisk;
-    private Switch swForce;
     private boolean autoStart;
+    private boolean autoForce;
 
     private Shizuku.OnRequestPermissionResultListener permResult =
             (requestCode, grantResult) -> {
@@ -73,7 +73,6 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnStart = findViewById(R.id.btnStart);
         btnGrant = findViewById(R.id.btnGrant);
         swMagisk = findViewById(R.id.swMagisk);
-        swForce = findViewById(R.id.swForce);
 
         tvLog.setMovementMethod(new ScrollingMovementMethod());
 
@@ -86,7 +85,6 @@ public class MainActivity extends Activity implements Engine.Sink {
             Engine.get().clearLog();
             tvLog.setText("");
         });
-        findViewById(R.id.btnOpenShizuku).setOnClickListener(v -> openShizuku());
 
         Shizuku.addRequestPermissionResultListener(permResult);
         Shizuku.addBinderReceivedListener((rikka.shizuku.Shizuku.OnBinderReceivedListener) this::refreshStatus);
@@ -94,8 +92,8 @@ public class MainActivity extends Activity implements Engine.Sink {
         // 供自动化测试使用：adb shell am start ... --ez autostart true --ez magisk true
         if (getIntent() != null && getIntent().getBooleanExtra("autostart", false)) {
             autoStart = true;
+            autoForce = getIntent().getBooleanExtra("force", false);
             swMagisk.setChecked(getIntent().getBooleanExtra("magisk", true));
-            swForce.setChecked(getIntent().getBooleanExtra("force", false));
             main.postDelayed(this::startRun, 1500);
         }
         Shizuku.addBinderDeadListener(() -> main.post(() -> {
@@ -188,7 +186,7 @@ public class MainActivity extends Activity implements Engine.Sink {
     private void launch() {
         tvLog.setText("");
         Engine.get().clearLog();
-        RootService.startRun(this, swMagisk.isChecked(), swForce.isChecked());
+        RootService.startRun(this, swMagisk.isChecked(), autoForce);
     }
 
     private void requestShizuku() {
