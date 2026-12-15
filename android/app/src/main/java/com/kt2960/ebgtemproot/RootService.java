@@ -60,12 +60,21 @@ public class RootService extends Service {
 
             @Override
             public void onPhase(String phase, boolean running) {
+                if (wakeLock != null && !wakeLock.isHeld()) {
+                    wakeLock.acquire(20 * 60 * 1000L);
+                } else if (wakeLock != null) {
+                    wakeLock.acquire(20 * 60 * 1000L); // 非引用计数：再次 acquire 会重置超时
+                }
                 NotificationManager nm = getSystemService(NotificationManager.class);
                 nm.notify(NOTIF_ID, notification(phase));
             }
 
             @Override
-            public void onFinished(boolean ok) {
+            public void onFinished(boolean ok, long runId) {
+                // 只处理属于本次运行的回调；上一轮迟到的 onFinished 不能拆掉新运行的保活
+                if (Engine.get().currentRunId() != runId) {
+                    return;
+                }
                 release();
                 stopSelf();
             }

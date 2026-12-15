@@ -212,7 +212,8 @@ adb shell 'su -c "mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; umou
   `_ebg/IonStack-EBG-main/repro` 复制进 assets（可用 `-Pupstream=` 覆盖）。
 - 设备上等价于 §1 的 step 2-6，走 Shizuku 的 shell（uid 2000）进程；
   运行日志 `adb logcat -s EbgRoot`，也会落到应用私有 `files/logs/root_*.log`。
-- 闸门/poison/“每 boot 一次” 规则同 §2-§4；APK **不会**替用户重启设备。
+- 闸门/poison/“每 boot 一次” 规则同 §2-§4；APK 有「重启」按钮（走 Shizuku shell 执行 `reboot`），
+  但不会自动等待开机，也不会替用户重启 Shizuku。
 - 自动化：`adb shell am start -n com.kt2960.ebgtemproot/.MainActivity --ez autostart true --ez magisk true`。
 - 已知环境坑：Shizuku 13.6.0 在本机（HarmonyOS 4.2 / A12）起不来
   （`librish.so` 在 APK 内被压缩，zip 方式 `System.load` 失败），用 13.5.4。

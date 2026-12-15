@@ -51,23 +51,30 @@ public class MainActivity extends Activity implements Engine.Sink {
     private Switch swMagisk;
 
     private boolean logExpanded;
-    private boolean autoStart;
+    private boolean autoPending;
     private boolean autoForce;
     private boolean pendingAfterPerm;
     private boolean notifPrompted;
+    private int probeGen;
+
+    private final Runnable autoStartTask = this::startRun;
 
     private Shizuku.OnBinderReceivedListener binderReceivedListener;
     private Shizuku.OnBinderDeadListener binderDeadListener;
 
     private final Shizuku.OnRequestPermissionResultListener permResult =
             (requestCode, grantResult) -> {
-                if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    toast("Shizuku 已授权");
-                } else {
-                    toast("Shizuku 授权被拒绝");
+                if (requestCode != REQ_SHIZUKU) {
+                    return;
+                }
+                boolean granted = grantResult == PackageManager.PERMISSION_GRANTED;
+                toast(granted ? "Shizuku 已授权" : "Shizuku 授权被拒绝");
+                if (!granted) {
+                    pendingAfterPerm = false;
+                    clearAutoPending();
                 }
                 refreshStatus();
-                if (grantResult == PackageManager.PERMISSION_GRANTED && pendingAfterPerm) {
+                if (granted && pendingAfterPerm) {
                     pendingAfterPerm = false;
                     startRun();
                 }
@@ -117,10 +124,16 @@ public class MainActivity extends Activity implements Engine.Sink {
         Shizuku.addBinderReceivedListener(binderReceivedListener);
         Shizuku.addBinderDeadListener(binderDeadListener);
 
-        if (savedInstanceState != null && savedInstanceState.getBoolean("logExpanded", false)) {
-            logExpanded = true;
-            cardStatus.setVisibility(View.GONE);
-            btnExpandLog.setText(R.string.restore_log);
+        if (savedInstanceState != null) {
+            if (savedInstanceState.getBoolean("logExpanded", false)) {
+                logExpanded = true;
+                cardStatus.setVisibility(View.GONE);
+                btnExpandLog.setText(R.string.restore_log);
+            }
+            pendingAfterPerm = savedInstanceState.getBoolean("pendingAfterPerm", false);
+            notifPrompted = savedInstanceState.getBoolean("notifPrompted", false);
+            autoPending = savedInstanceState.getBoolean("autoPending", false);
+            autoForce = savedInstanceState.getBoolean("autoForce", false);
         }
 
         handleAutomationIntent(getIntent(), savedInstanceState != null);
@@ -153,6 +166,10 @@ public class MainActivity extends Activity implements Engine.Sink {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putBoolean("logExpanded", logExpanded);
+        outState.putBoolean("pendingAfterPerm", pendingAfterPerm);
+        outState.putBoolean("notifPrompted", notifPrompted);
+        outState.putBoolean("autoPending", autoPending);
+        outState.putBoolean("autoForce", autoForce);
     }
 
     @Override
@@ -170,11 +187,12 @@ public class MainActivity extends Activity implements Engine.Sink {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIFICATION) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean wasPending = pendingAfterPerm;
+            pendingAfterPerm = false;
             if (!granted) {
                 toast("未授予通知权限：进度通知不会显示");
             }
-            if (pendingAfterPerm) {
-                pendingAfterPerm = false;
+            if (wasPending) {
                 startRun();
             }
         }
@@ -205,7 +223,7 @@ public class MainActivity extends Activity implements Engine.Sink {
     }
 
     @Override
-    public void onFinished(boolean ok) {
+    public void onFinished(boolean ok, long runId) {
         if (isDestroyed()) {
             return;
         }
@@ -222,8 +240,14 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnStart.setText(running ? "执行中…" : "开始（一键临时 root）");
     }
 
+    private void clearAutoPending() {
+        autoPending = false;
+        autoForce = false;
+    }
+
     private void startRun() {
         if (Engine.get().isRunning()) {
+            clearAutoPending();
             toast("已有任务在运行");
             return;
         }
@@ -234,6 +258,7 @@ public class MainActivity extends Activity implements Engine.Sink {
             ping = false;
         }
         if (!ping) {
+            clearAutoPending();
             toast("Shizuku 未运行，正在打开 Shizuku");
             openShizuku();
             return;
@@ -242,6 +267,7 @@ public class MainActivity extends Activity implements Engine.Sink {
         try {
             perm = Shizuku.checkSelfPermission();
         } catch (Throwable t) {
+            clearAutoPending();
             toast("Shizuku 状态读取失败，请重试");
             refreshStatus();
             return;
@@ -253,6 +279,7 @@ public class MainActivity extends Activity implements Engine.Sink {
                 Shizuku.requestPermission(REQ_SHIZUKU);
             } catch (Throwable t) {
                 pendingAfterPerm = false;
+                clearAutoPending();
                 toast("无法发起 Shizuku 授权");
             }
             return;
@@ -264,8 +291,10 @@ public class MainActivity extends Activity implements Engine.Sink {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFICATION);
             return;
         }
-        if (autoStart) {
-            launch();
+        if (autoPending) {
+            boolean force = autoForce;
+            clearAutoPending();
+            launch(force);
             return;
         }
         new AlertDialog.Builder(this)
@@ -275,17 +304,26 @@ public class MainActivity extends Activity implements Engine.Sink {
                         + "。\n\n每个 boot 只有一次机会，中途不要操作手机；"
                         + "重启后 root 消失，需重新运行。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("开始", (d, w) -> launch())
+                .setPositiveButton("开始", (d, w) -> launch(false))
                 .show();
     }
 
-    private void launch() {
-        boolean force = autoForce;
-        autoStart = false;
-        autoForce = false;
+    private void launch(boolean force) {
+        if (isDestroyed() || isFinishing()) {
+            return;
+        }
+        if (Engine.get().isRunning()) {
+            toast("已有任务在运行");
+            return;
+        }
+        clearAutoPending();
         tvLog.setText("");
         Engine.get().clearLog();
-        RootService.startRun(this, swMagisk.isChecked(), force);
+        try {
+            RootService.startRun(this, swMagisk.isChecked(), force);
+        } catch (RuntimeException e) {
+            toast("无法启动前台服务：" + e.getMessage());
+        }
     }
 
     private void requestShizuku() {
@@ -299,11 +337,16 @@ public class MainActivity extends Activity implements Engine.Sink {
             openShizuku();
             return;
         }
-        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-            toast("已授权");
-            return;
+        try {
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                toast("已授权");
+                return;
+            }
+            Shizuku.requestPermission(REQ_SHIZUKU);
+        } catch (Throwable t) {
+            toast("Shizuku 状态读取失败");
+            refreshStatus();
         }
-        Shizuku.requestPermission(REQ_SHIZUKU);
     }
 
     private void confirmReboot() {
@@ -343,6 +386,15 @@ public class MainActivity extends Activity implements Engine.Sink {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             return;
         }
+        String from = null;
+        try {
+            from = getLaunchedFromPackage();
+        } catch (Throwable ignored) {
+        }
+        Log.i("EbgRoot", "automation request from=" + from);
+        if (from != null && !"com.android.shell".equals(from) && !getPackageName().equals(from)) {
+            return;
+        }
         if (!intent.getBooleanExtra("autostart", false)) {
             return;
         }
@@ -353,8 +405,8 @@ public class MainActivity extends Activity implements Engine.Sink {
         intent.removeExtra("force");
         autoForce = force;
         swMagisk.setChecked(magisk);
-        autoStart = true;
-        main.postDelayed(this::startRun, 1500);
+        autoPending = true;
+        main.postDelayed(autoStartTask, 1500);
     }
 
     /** 放大日志：收起状态卡，把日志区扩到接近整屏；再点还原。 */
@@ -382,10 +434,9 @@ public class MainActivity extends Activity implements Engine.Sink {
             ping = false;
         }
         if (!ping) {
+            probeGen++;
             tvShizuku.setText("未运行（先在 Shizuku 启动服务）");
-            tvShell.setText("-");
-            tvRoot.setText("-");
-            tvMagisk.setText("-");
+            clearProbeFields();
             return;
         }
         final boolean granted;
@@ -394,14 +445,18 @@ public class MainActivity extends Activity implements Engine.Sink {
             granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
             ver = Shizuku.getVersion();
         } catch (Throwable t) {
+            probeGen++;
             tvShizuku.setText("Shizuku 状态读取失败");
+            clearProbeFields();
             return;
         }
         Log.i("EbgRoot", "shizuku ping=true perm=" + granted + " ver=" + ver);
         tvShizuku.setText(granted ? "已授权 · v" + ver : "未授权（点「授权」）");
         if (!granted) {
+            probeGen++;
             return;
         }
+        final int gen = ++probeGen;
         probe.execute(() -> {
             if (isDestroyed()) {
                 return;
@@ -417,6 +472,11 @@ public class MainActivity extends Activity implements Engine.Sink {
             Shell.Result hu = Shell.run(Engine.RDIR + "/hu -c id", 15000);
             Shell.Result su = Shell.run("/debug_ramdisk/su -c id", 15000);
             Shell.Result mag = Shell.run("/debug_ramdisk/magisk -v", 15000);
+            for (Shell.Result r : new Shell.Result[]{id, model, krel, boot, hu, su, mag}) {
+                if (r.timedOut || r.error != null) {
+                    return; // 探测途中 Shizuku 异常：保留旧状态，别用空结果覆盖
+                }
+            }
             final String rootText;
             final boolean rootOk;
             if (hu.out.contains("uid=0") && !hu.timedOut && hu.error == null) {
@@ -437,6 +497,9 @@ public class MainActivity extends Activity implements Engine.Sink {
             final String modelText = model.out.replace("\n", " · ").trim();
             final String krelText = krel.out.trim();
             ui(() -> {
+                if (gen != probeGen) {
+                    return;
+                }
                 Log.i("EbgRoot", "probe id=" + idText + " model=" + modelText + " kernel=" + krelText
                         + " root=" + rootText + " magisk=" + magText);
                 tvShell.setText(idText);
@@ -449,6 +512,15 @@ public class MainActivity extends Activity implements Engine.Sink {
                 tvBoot.setText(bootText);
             });
         });
+    }
+
+    private void clearProbeFields() {
+        tvShell.setText("-");
+        tvRoot.setText("-");
+        tvMagisk.setText("-");
+        tvDevice.setText("-");
+        tvKernel.setText("-");
+        tvBoot.setText("-");
     }
 
     private void ui(Runnable r) {

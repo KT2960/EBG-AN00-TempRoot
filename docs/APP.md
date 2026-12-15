@@ -14,7 +14,7 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
 | `adb shell <cmd>` | `Shizuku.newProcess({"sh","-c",cmd})`，uid=2000 shell |
 | `adb shell "hu -c id"` | 同上，轮询 `uid=0` |
 | `adb shell "su -c id"` | 同上，Magisk 起来后可用 |
-| `adb reboot` + 等待 | **不做**（见 §5），由用户手动重启 |
+| `adb reboot` + 等待 | 界面「重启」按钮走 Shizuku shell 执行 `reboot`，不自动等待开机；也可手动重启 |
 
 流水线（`Engine.java`）：
 
@@ -22,10 +22,12 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
    机型/内核/build 闸门
 2. 推送组件：`cve_ebg.so` / `hu` / `slideonly.so`（Magisk payload 到 `/data/local/tmp/magisk-adb`
    在 6/6 才推）；随后检测 hu 中继是否已存活，没有才检查 poison 残留
-   （poison 的 mtime 早于本次开机时间视为上个 boot 的残留，自动清理；本 boot 的残留仍拒绝并要求重启）
+   （poison 文件内容创建时的 boot_id，与当前 `/proc/sys/kernel/random/boot_id` 不同 = 上个 boot 残留，自动清理；
+   相同/读不出 = 本 boot 残留，拒绝并要求重启）
 3. KASLR 泄露：`LD_PRELOAD=slideonly.so FOPS_PAGE_DRY_RUN=1 /system/bin/true`，解析 `base=`
 4. 提权：后台 setsid 启动 exploit，5s 轮询 `hu -c id`；命中 ENOTTY 重试门时同 boot 再试（最多 3 次）
-5. 自检：`hu -f` 跑 kallsyms 脚本，Kotlin 侧算 5 个符号偏移是否与 `ANCHORS` 一致
+5. 自检：root 执行 kallsyms 脚本（shell 模式经 `hu -c '… && sh …'`，root 模式直接 `sh`），
+   Java 侧算 5 个符号偏移是否与 `ANCHORS` 一致；脚本结束会恢复 `kptr_restrict` 原值
 6. Magisk：脚本写到 shell 侧后由 **root** 拷进 `/data/local/tmp/ebg-root`（0700）再执行
    `launch_setup.sh`，以 root 启动 `magisk-43499-device.sh up`
    （setup.sh 要写 `/debug_ramdisk`、`/dev/.hagisk_dev`，以 shell 跑会报「需要 root 权限」；
@@ -71,7 +73,7 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
 ```
 
 跳过确认弹窗直接开跑；`--ez force true` 仍保留用于调试（界面不提供该开关，日常勿用）。
-这两个参数只在 **debug 构建**（debuggable）生效，release 包忽略；每次 Intent 只消费一次。
+这两个参数只在 **debug 构建**（debuggable）生效，仅接受 `com.android.shell` 或本应用发起的 Intent，release 包忽略；每次 Intent 只消费一次。
 日志同时写 logcat（tag `EbgRoot`）和
 `/data/data/com.kt2960.ebgtemproot/files/logs/root_*.log`。
 

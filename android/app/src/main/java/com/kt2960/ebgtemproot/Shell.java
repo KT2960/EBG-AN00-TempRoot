@@ -3,6 +3,7 @@ package com.kt2960.ebgtemproot;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -64,11 +65,11 @@ final class Shell {
             p = open(cmd);
             final InputStream stream = p.getInputStream();
             Thread reader = new Thread(() -> {
-                byte[] buf = new byte[8192];
+                char[] buf = new char[4096];
                 int n;
-                try {
-                    while ((n = stream.read(buf)) > 0) {
-                        out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                try (InputStreamReader isr = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+                    while ((n = isr.read(buf)) > 0) {
+                        out.append(buf, 0, n);
                         if (out.length() > MAX_OUTPUT) {
                             out.delete(0, out.length() - MAX_OUTPUT);
                         }
@@ -121,7 +122,7 @@ final class Shell {
         String tmp = remote + ".part";
         String modeStr = String.format(Locale.US, "%o", mode);
         Result rm = run("rm -f '" + tmp + "'", 15000);
-        if (rm.timedOut || rm.error != null) {
+        if (rm.timedOut || rm.error != null || rm.code != 0) {
             throw new IOException("无法清理临时文件: " + errText(rm));
         }
         ShizukuRemoteProcess p = open("cat > '" + tmp + "'");
@@ -138,20 +139,20 @@ final class Shell {
             os.close(); // EOF：cat 收到后把缓冲写完并退出
 
             String size = "";
-            for (int i = 0; i < 200; i++) {
-                Result r = run("stat -c %s '" + tmp + "' 2>/dev/null", 20000);
+            for (int i = 0; i < 40; i++) {
+                Result r = run("stat -c %s '" + tmp + "'", 20000);
                 if (r.timedOut || r.error != null) {
                     throw new IOException("无法校验写入大小: " + errText(r));
                 }
                 size = r.out.trim();
-                if (size.equals(String.valueOf(total))) {
+                if (size.matches("\\d+") && size.equals(String.valueOf(total))) {
                     ok = true;
                     break;
                 }
                 Thread.sleep(50);
             }
             if (!ok) {
-                throw new IOException("写入 " + remote + " 不完整（期望 " + total + "，实际 " + size + "）");
+                throw new IOException("写入 " + remote + " 不完整（期望 " + total + "，实际 " + (size.isEmpty() ? "无" : size) + "）");
             }
         } finally {
             try {
