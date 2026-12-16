@@ -23,3 +23,12 @@ _ebg/run/_selfcheck.sh
 _ebg/run/_launch_setup.sh
 _ebg/run/_su_grant.sh
 _ebg/run/*.db*
+
+# Android app (android/)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+.kotlin/

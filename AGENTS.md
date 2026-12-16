@@ -16,6 +16,7 @@
 | 偏移表 | `_ebg/IonStack-EBG-main/lion-port/src/targets/EBG-AN00/target.h` |
 | 脚本内锚点 | `ebg-temproot.sh` 的 `ANCHORS`（5 个符号，必须与 target.h 一致） |
 | 设计文档 | `docs/EBG-NOTES.md`（实测）、`docs/EBG-ADAPTATION.md`（适配原理）、`docs/OPTIMIZATION.md`（重编） |
+| 手机端 APK | `android/`（Shizuku 通道；构建/限制见 `docs/APP.md`） |
 
 ## 1. 跑脚本（agent 流程）
 
@@ -205,7 +206,19 @@ adb shell 'su -c "mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; umou
 
 全部通过才算完成；只拿到 `hu` 而没有 `su` 说明 Magisk 段有问题（见 §3 最后两行）。
 
-## 7. 改动纪律
+## 7. 手机端 APK（android/）
+
+- 构建：`cd android && ./gradlew assembleDebug`；设备端组件构建时从
+  `_ebg/IonStack-EBG-main/repro` 复制进 assets（可用 `-Pupstream=` 覆盖）。
+- 设备上等价于 §1 的 step 2-6，走 Shizuku 的 shell（uid 2000）进程；
+  运行日志 `adb logcat -s EbgRoot`，也会落到应用私有 `files/logs/root_*.log`。
+- 闸门/poison/“每 boot 一次” 规则同 §2-§4；APK 有「重启」按钮（走 Shizuku shell 执行 `reboot`），
+  但不会自动等待开机，也不会替用户重启 Shizuku。
+- 自动化：`adb shell am start -n com.kt2960.ebgtemproot/.MainActivity --ez autostart true --ez magisk true`。
+- 已知环境坑：Shizuku 13.6.0 在本机（HarmonyOS 4.2 / A12）起不来
+  （`librish.so` 在 APK 内被压缩，zip 方式 `System.load` 失败），用 13.5.4。
+
+## 8. 改动纪律
 
 - 偏移/闸门/二进制三者必须同步：改一处就同步 `ANCHORS`、`EXPECT_*` 与 `repro/bin`。
 - 不要在设备上留下调试脚本：`/data/local/tmp` 下的临时文件用完删除；
