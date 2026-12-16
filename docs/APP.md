@@ -35,6 +35,13 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
    并校验策略行存在；已在运行时只补策略、不重装
 7. 验收：`hu`（root shell 模式跳过）/ `/debug_ramdisk/su -c id` / `magisk -v` /
    tmpfs 挂载 —— 勾了 Magisk 时必须 `su=uid=0` + `31.1:MAGISK:R` + `MOUNT_OK` 同时成立
+8. LSPosed（勾了 Magisk 且验收通过时自动执行）：内嵌的 `ebg-lsposed.sh`（与 PC 脚本共用同一份）
+   由 root 拷到 `/data/local/tmp/ebg-root` 后执行 —— 拉起 `lspd` 并 `setprop ctl.restart zygote`；
+   已在运行（`pidof lspd` 且当前 boot 的 verbose 日志有桥接记录）时跳过重启。模块未安装/已禁用则只记录跳过，
+   不影响 root/Magisk。软重启会再次断开本应用：**首次装 Magisk 时应用已在 `LAUNCHED` 被断开，不会走到本步；
+   重开应用再点「开始」时才会触发 LSPosed 并可能再次断开，等 15~25 秒重开即可**。
+   状态卡「LSPosed 状态」显示 `运行中（pid …，桥接正常）` / `进程在（pid …，桥接未确认）` / `未运行`。
+   也可随时点界面「拉起 LSPosed」按钮手动执行（走 RootService 前台保活，需已有 root + Magisk；拉起前会弹确认框）。
 
 > 验收用绝对路径 `/debug_ramdisk/su`：Shizuku 的进程在独立 mount namespace 里，
 > 看不到 magiskd 注入的 `su`（adb shell 能看到，Shizuku shell 看不到）
@@ -59,9 +66,14 @@ cd android
 1. 装 Shizuku（`moe.shizuku.privileged.api`），用 adb / 无线调试把它的服务启动起来
 2. 打开本应用 → 右上「授权」→ 在 Shizuku 弹窗里允许
 3. 看状态卡：应显示 `uid=2000(shell)`、**Root 状态**（`已获取（hu 中继存活）` / `已获取（su 可用）` / `未获取`）、
-   机型 EBG-AN00、内核 5.10.43、本 boot 状态 `CLEAN`、**Magisk 版本**（`31.1:MAGISK:R` 或 `未安装`）
+   机型 EBG-AN00、内核 5.10.43、本 boot 状态 `CLEAN`、**Magisk 版本**（`31.1:MAGISK:R` 或 `未安装`）、
+   **LSPosed 状态**（`运行中（pid …，桥接正常）` / `进程在（pid …，桥接未确认）` / `未运行`）
 4. 点「开始（一键临时 root）」；Magisk 开关默认开
-5. 完成后日志末尾应出现 `hu: uid=0`、`su: uid=0`、`magisk: 31.1:MAGISK:R`、`MOUNT_OK`
+5. 完成后日志末尾应出现 `hu: uid=0`、`su: uid=0`、`magisk: 31.1:MAGISK:R`、`MOUNT_OK`；
+   装了 Zygisk LSPosed 模块且验收通过后会自动拉起（日志含 `[lsposed] 已触发…` / `跳过重启`；
+   zygote 软重启时应用可能被断开，日志最后几行可能来不及落盘）
+6. 需要单独拉起 LSPosed 时点「拉起 LSPosed」按钮（或手动执行 `sh ebg-lsposed.sh`）。
+   APK 按钮与 PC 自动流程只用默认（启动）与 `--status`（查询）参数；`--force` / `--install-manager` 需手动执行时传
 
 重启后 root 消失（内存态），重新打开 Shizuku 服务再跑一次即可。
 
@@ -94,8 +106,12 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
 - 前台服务只是防止切后台被杀，跑之前请保持屏幕解锁状态。
 - **首次 live 安装 Magisk 会重启 zygote/system_server**：setup.sh 执行到一半时系统会杀掉所有应用进程，
   包括本应用（日志停在 `LAUNCHED`，没有提示）。Magisk 装好后**重新打开应用再点「开始」**，
-  会走「已有存活的 root 中继」快路径（幂等），补写 su 策略并完成验收，约 2 秒。
+  会走「已有存活的 root 中继」快路径（幂等），补写 su 策略并完成验收，约 2 秒（装了 Zygisk LSPosed
+  时随后还会自动拉起 LSPosed 并再软重启一次 zygote，应用可能再次被断开，重开即可看到 LSPosed 状态）。
   这是实测（2026-12-16）的新鲜 boot + Shizuku shell(2000) 完整路径。
+- **自动/手动拉起 LSPosed 也会软重启 zygote**（lspd 未运行时），同样会断开本应用；这是预期行为。
+  已运行后再点不会重复重启。PC 脚本默认在 Magisk 安装成功、su 验收通过且模块已启用时自动拉起，
+  可加 `--no-lsposed` 关闭；两端都复用仓库根目录的 `ebg-lsposed.sh`。
 - 不要在 exploit 环境里设 `umask 077`：root 中继和它启动的 magiskd 会继承，
   `/debug_ramdisk/.magisk` 变成 0700，shell 侧的 `magisk`/`su` 会报
   `Cannot connect to daemon: Permission denied`。只对 run.out 单独 chmod 600。

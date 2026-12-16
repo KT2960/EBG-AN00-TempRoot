@@ -152,6 +152,22 @@
             android:textSize="12sp" />
 
         <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/status_lsposed"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvLsposed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/unknown"
+            android:textColor="@color/text"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/tvPhase"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -169,12 +185,20 @@
 
         <Switch
             android:id="@+id/swMagisk"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:checked="true"
             android:text="@string/opt_magisk"
             android:textColor="@color/text"
             android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnLsposed"
+            style="@style/GhostButton"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:text="@string/start_lsposed" />
     </LinearLayout>
 
     <LinearLayout

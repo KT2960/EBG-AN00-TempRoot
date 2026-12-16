@@ -6,6 +6,7 @@
     <string name="status_shell">运行身份（shell 2000）</string>
     <string name="status_root">Root 状态</string>
     <string name="status_magisk">Magisk 版本</string>
+    <string name="status_lsposed">LSPosed 状态</string>
     <string name="status_device">设备</string>
     <string name="status_boot">本 boot 状态（uptime / poison）</string>
     <string name="phase_idle">当前阶段：空闲</string>
@@ -14,6 +15,7 @@
     <string name="opt_magisk">安装 Magisk</string>
     <string name="start">开始（一键临时 root）</string>
     <string name="reboot">重启</string>
+    <string name="start_lsposed">拉起 LSPosed</string>
     <string name="log_title">运行日志</string>
     <string name="expand_log">放大日志</string>
     <string name="restore_log">还原界面</string>

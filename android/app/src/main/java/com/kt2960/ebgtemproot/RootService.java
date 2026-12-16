@@ -17,6 +17,7 @@ public class RootService extends Service {
     private static final int NOTIF_ID = 43499;
     private static final String EXTRA_MAGISK = "magisk";
     private static final String EXTRA_FORCE = "force";
+    private static final String EXTRA_LSPOSED = "lsposed";
 
     private PowerManager.WakeLock wakeLock;
     private Engine.Sink sink;
@@ -25,6 +26,12 @@ public class RootService extends Service {
         Intent i = new Intent(ctx, RootService.class)
                 .putExtra(EXTRA_MAGISK, installMagisk)
                 .putExtra(EXTRA_FORCE, force);
+        ctx.startForegroundService(i);
+    }
+
+    static void startLsposed(Context ctx) {
+        Intent i = new Intent(ctx, RootService.class)
+                .putExtra(EXTRA_LSPOSED, true);
         ctx.startForegroundService(i);
     }
 
@@ -50,6 +57,7 @@ public class RootService extends Service {
         wakeLock.setReferenceCounted(false);
         wakeLock.acquire(20 * 60 * 1000L);
 
+        boolean lsposedOnly = intent != null && intent.getBooleanExtra(EXTRA_LSPOSED, false);
         boolean magisk = intent == null || intent.getBooleanExtra(EXTRA_MAGISK, true);
         boolean force = intent != null && intent.getBooleanExtra(EXTRA_FORCE, false);
 
@@ -80,7 +88,8 @@ public class RootService extends Service {
             }
         };
         Engine.get().attach(sink);
-        if (!Engine.get().start(this, magisk, force)) {
+        boolean started = lsposedOnly ? Engine.get().startLsposed(this) : Engine.get().start(this, magisk, force);
+        if (!started) {
             release();
             stopSelf();
         }

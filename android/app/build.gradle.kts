@@ -8,6 +8,8 @@ plugins {
 val upstream = (findProperty("upstream") as String?)?.let { file(it) }
     ?: file(System.getenv("EBG_REPO") ?: rootProject.projectDir.resolve("../_ebg/IonStack-EBG-main/repro").path)
 val payloadAssets = layout.buildDirectory.dir("payload-assets")
+val repoRoot = rootProject.projectDir.resolve("..").canonicalFile
+val lsposedScript = repoRoot.resolve("ebg-lsposed.sh")
 
 val payloadBins = listOf("magisk", "magisk32", "magiskboot", "magiskinit", "magiskpolicy", "busybox")
 val payloadSh = listOf(
@@ -22,6 +24,9 @@ val requiredPayload = listOf(
 
 val syncPayload = tasks.register<Copy>("syncPayload") {
     doFirst {
+        if (!lsposedScript.isFile) {
+            throw GradleException("缺少设备端脚本：" + lsposedScript)
+        }
         val missing = requiredPayload.filter { !upstream.resolve(it).isFile }
         if (missing.isNotEmpty()) {
             throw GradleException(
@@ -43,6 +48,7 @@ val syncPayload = tasks.register<Copy>("syncPayload") {
         into("magisk-adb")
         rename { "setup.sh" }
     }
+    from(lsposedScript)
     into(payloadAssets.map { it.dir("payload") })
 }
 
