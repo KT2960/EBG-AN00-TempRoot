@@ -10,7 +10,8 @@
 
     <style name="PrimaryButton">
         <item name="android:background">@drawable/bg_btn_primary</item>
-        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textColor">@color/btn_text_primary</item>
+        <item name="android:minHeight">48dp</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">14sp</item>
         <item name="android:stateListAnimator">@null</item>
@@ -18,11 +19,11 @@
 
     <style name="GhostButton">
         <item name="android:background">@drawable/bg_btn_ghost</item>
-        <item name="android:textColor">@color/btn_text</item>
+        <item name="android:textColor">@color/btn_text_ghost</item>
         <item name="android:textAllCaps">false</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:textSize">13sp</item>
         <item name="android:minWidth">0dp</item>
-        <item name="android:minHeight">0dp</item>
+        <item name="android:minHeight">48dp</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
         <item name="android:stateListAnimator">@null</item>

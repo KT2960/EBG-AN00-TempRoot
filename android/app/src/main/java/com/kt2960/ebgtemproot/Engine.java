@@ -102,6 +102,10 @@ public final class Engine {
     private boolean rootViaShell;
     /** 手动拉起 LSPosed 的运行编号（-1 表示不是）；用于 onFinished 文案。 */
     private volatile long lsposedOnlyRunId = -1;
+    /** 一键修复 LSPosed 的运行编号（-1 表示不是）。 */
+    private volatile long lsposedRepairRunId = -1;
+    /** 最近一轮是否真正完成了 Magisk 安装/验收（用于完成提示区分仅 hu root）。 */
+    private volatile boolean lastRunMagiskReady;
 
     private Engine() {
     }
@@ -117,6 +121,14 @@ public final class Engine {
 
     boolean isLsposedOnlyRun(long runId) {
         return lsposedOnlyRunId == runId;
+    }
+
+    boolean isLsposedRepairRun(long runId) {
+        return lsposedRepairRunId == runId;
+    }
+
+    boolean isLastRunMagiskReady() {
+        return lastRunMagiskReady;
     }
 
     boolean isRebooting() {
@@ -196,6 +208,8 @@ public final class Engine {
         final long runId = runSeq.incrementAndGet();
         currentRunId = runId;
         lsposedOnlyRunId = -1;
+        lsposedRepairRunId = -1;
+        lastRunMagiskReady = false;
         final Context app = ctx.getApplicationContext();
         synchronized (bufferLock) {
             buffer.clear();
@@ -231,6 +245,15 @@ public final class Engine {
 
     /** 手动按钮：只拉起 LSPosed（lspd + 软重启 zygote），不重新提权/装 Magisk。 */
     boolean startLsposed(Context ctx) {
+        return startLsposed(ctx, false);
+    }
+
+    /** 一键修复 LSPosed 框架：强制重启 lspd/zygote；要求已获取 root。 */
+    boolean startLsposedRepair(Context ctx) {
+        return startLsposed(ctx, true);
+    }
+
+    private boolean startLsposed(Context ctx, boolean repair) {
         synchronized (stateLock) {
             if (rebooting.get()) {
                 log("!! 正在重启，无法开始");
@@ -243,17 +266,18 @@ public final class Engine {
         }
         final long runId = runSeq.incrementAndGet();
         currentRunId = runId;
-        lsposedOnlyRunId = runId;
+        lsposedOnlyRunId = repair ? -1 : runId;
+        lsposedRepairRunId = repair ? runId : -1;
         final Context app = ctx.getApplicationContext();
         synchronized (bufferLock) {
             buffer.clear();
         }
         openLogFile(app);
-        setPhase("LSPosed", true);
+        setPhase(repair ? "修复 LSPosed" : "LSPosed", true);
         worker.execute(() -> {
             boolean ok = false;
             try {
-                step("手动拉起 LSPosed");
+                step(repair ? "一键修复 LSPosed 框架" : "手动拉起 LSPosed");
                 if (!Shizuku.pingBinder()) {
                     throw new Abort("Shizuku 服务未运行：请先在 Shizuku 应用里启动服务");
                 }
@@ -263,9 +287,12 @@ public final class Engine {
                 String id = sh("id").trim();
                 log("shell: " + id);
                 rootViaShell = id.contains("uid=0");
+                if (!rootViaShell && findHuBinary() == null && !rootChannelOk("/debug_ramdisk/su -c id")) {
+                    throw new Abort("未获取 root：请先完成「一键临时 root」后再使用此按钮");
+                }
                 sh("mkdir -p " + RDIR + " && chmod 700 " + RDIR + (rootViaShell ? " && chown 2000:2000 " + RDIR : ""));
                 pushLsposedScript(app);
-                ok = runLsposedCore(true);
+                ok = runLsposedCore(true, repair);
             } catch (Abort e) {
                 log("!! " + e.getMessage());
             } catch (Throwable t) {
@@ -274,7 +301,9 @@ public final class Engine {
             } finally {
                 closeLogFile();
                 final boolean result = ok;
-                final String finalPhase = ok ? "LSPosed 已启动" : "LSPosed 失败";
+                final String finalPhase = repair
+                        ? (ok ? "LSPosed 已修复" : "LSPosed 修复失败")
+                        : (ok ? "LSPosed 已启动" : "LSPosed 失败");
                 phase = finalPhase;
                 main.post(() -> {
                     running.set(false);
@@ -341,6 +370,9 @@ public final class Engine {
                     0700);
         }
         pushLsposedScript(ctx);
+        if (installMagisk) {
+            preflightMagisk();
+        }
 
         boolean alreadyRoot = rootViaShell;
         if (!alreadyRoot) {
@@ -349,6 +381,10 @@ public final class Engine {
                 log("已有存活的 root 中继（hu: " + relay.trim() + "），跳过提权阶段");
                 alreadyRoot = true;
             }
+        }
+        if (!alreadyRoot && rootChannelOk("/debug_ramdisk/su -c id")) {
+            log("已有可用的 su root（hu 中继不在），跳过提权阶段");
+            alreadyRoot = true;
         }
 
         String base = null;
@@ -465,19 +501,27 @@ public final class Engine {
         log("magisk   : " + mv);
         log("permiss. : " + mnt);
 
-        boolean rootOk = rootViaShell || hu.contains("uid=0");
+        boolean suOk = su.contains("uid=0");
+        boolean rootOk = rootViaShell || hu.contains("uid=0") || suOk;
+        boolean magiskVerOk = mv.contains(EXPECT_MAGISK);
+        boolean mntOk = mnt.contains("MOUNT_OK");
+        log("验收摘要 : hu=" + (rootOk ? "root" : "非root")
+                + " | su=" + (suOk ? "root" : "非root")
+                + " | magisk=" + (magiskVerOk ? "运行中" : "未运行")
+                + " | permissive=" + (mntOk ? "OK" : "FAIL"));
         if (!rootOk) {
             throw new Abort("提权通道未生效，日志见上");
         }
         if (magiskExpected) {
-            boolean magiskOk = su.contains("uid=0") && mv.contains(EXPECT_MAGISK) && mnt.contains("MOUNT_OK");
+            boolean magiskOk = suOk && magiskVerOk && mntOk;
             if (!magiskOk) {
                 throw new Abort("验收未通过：需要 su=uid=0、magisk 版本行、MOUNT_OK（看 /data/local/tmp/oc_setup.log）");
             }
+            lastRunMagiskReady = true;
             log("");
             step("LSPosed（zygisk_lsposed）");
             try {
-                runLsposedCore(false);
+                runLsposedCore(false, false);
             } catch (Abort e) {
                 log("!! LSPosed 自动拉起失败（不影响已获取的 root/Magisk）：" + e.getMessage());
             } catch (Throwable t) {
@@ -547,12 +591,52 @@ public final class Engine {
         return match == total;
     }
 
+    /** 只读预检：正式 Magisk 守护进程正在运行时，在 exploit 之前就拒绝。 */
+    private void preflightMagisk() throws Abort {
+        String running = sh("/debug_ramdisk/magisk -v").trim();
+        String magiskd = sh("pidof magiskd 2>/dev/null").trim();
+        boolean daemonUp = running.contains(EXPECT_MAGISK);
+        if (daemonUp) {
+            if (!isLiveMagisk()) {
+                log("!! magiskd 正在运行（" + running + "）但没有 live 标记：不是本工具的 live 安装");
+                throw new Abort("检测到正式安装的 Magisk 守护进程正在运行（或其它工具残留），"
+                        + "请先恢复原厂 boot / 卸载正式 Magisk 并重启后再使用本工具");
+            }
+        } else if (!magiskd.isEmpty() && !isLiveMagisk()) {
+            log("!! 检测到非本工具 live 安装的 magiskd（" + running + "）");
+            throw new Abort("检测到已有正式安装的 Magisk 守护进程在运行，"
+                    + "请先卸载正式 Magisk / 恢复原厂 boot 并重启后再试");
+        }
+    }
+
+    /** 当前运行的 magiskd 是否来自本工具的 live 临时安装（存在 .magisk/live 标记）。 */
+    private boolean isLiveMagisk() throws Abort {
+        return deviceExists("/debug_ramdisk/.magisk/live") || deviceExists("/sbin/.magisk/live");
+    }
+
     private void installMagisk(Context ctx) throws Exception {
         String running = sh("/debug_ramdisk/magisk -v").trim();
-        if (running.contains(EXPECT_MAGISK)) {
-            log("Magisk 已在运行（" + running + "），跳过 live 安装，只补 su 策略");
+        boolean daemonUp = running.contains(EXPECT_MAGISK);
+        String magiskd = sh("pidof magiskd 2>/dev/null").trim();
+        if (daemonUp) {
+            if (!isLiveMagisk()) {
+                log("!! magiskd 正在运行（" + running + "）但没有 live 标记：不是本工具的 live 安装");
+                throw new Abort("检测到正式安装的 Magisk 守护进程正在运行（或其它工具残留），"
+                        + "请先恢复原厂 boot / 卸载正式 Magisk 并重启后再使用本工具");
+            }
+            log("Magisk 已在运行（" + running + "，live 临时安装），跳过 live 安装，只补 su 策略");
             grantSu();
+            String su = sh("/debug_ramdisk/su -c id").trim();
+            if (!su.contains("uid=0")) {
+                throw new Abort("Magisk 守护进程在运行但 su 不可用（" + su + "），请重启设备后再试");
+            }
+            log("su 自检: " + su);
             return;
+        }
+        if (!magiskd.isEmpty() && !isLiveMagisk()) {
+            log("!! 检测到非本工具 live 安装的 magiskd（" + running + "）");
+            throw new Abort("检测到已有正式安装的 Magisk 守护进程在运行，"
+                    + "请先卸载正式 Magisk / 恢复原厂 boot 并重启后再试");
         }
         // 之前 root 模式运行可能把 MDIR 改成 root 属主，先交还给 shell 再推送
         rootRun("chown -R 2000:2000 " + MDIR + " 2>/dev/null; chmod 755 " + MDIR + " 2>/dev/null");
@@ -604,9 +688,23 @@ public final class Engine {
     }
 
     private void grantSu() throws Exception {
+        // 除 shell(2000) 外，若装了 Magisk 管理器也顺带授予其 UID 的 su 策略，
+        // 便于管理器 App 直接通过 su 自检（否则可能显示“未获取到 root”）。
         String grant = "#!/system/bin/sh\n"
                 + "M=/debug_ramdisk/magisk\n"
-                + "$M --sqlite \"INSERT OR REPLACE INTO policies(uid,policy,until,logging,notification) VALUES(2000,2,0,1,1)\"\n"
+                + "g() { \"$M\" --sqlite \"INSERT OR REPLACE INTO policies(uid,policy,until,logging,notification) VALUES($1,2,0,1,1)\"; }\n"
+                + "g 2000\n"
+                + "for p in com.topjohnwu.magisk com.topjohnwu.magisk.debug com.topjohnwu.magisk.canary; do\n"
+                + "  pm list packages -U \"$p\" 2>/dev/null | while IFS= read -r line; do\n"
+                + "    case \"$line\" in\n"
+                + "      \"package:$p uid:\"*)\n"
+                + "        u=$(echo \"$line\" | sed 's/.*uid://')\n"
+                + "        case \"$u\" in ''|*[!0-9]*) continue ;; esac\n"
+                + "        g \"$u\" && echo \"granted $p uid=$u\"\n"
+                + "        ;;\n"
+                + "    esac\n"
+                + "  done\n"
+                + "done\n"
                 + "$M --sqlite \"SELECT uid,policy FROM policies\"\n";
         String out = runRootScript("grant.sh", grant);
         log(out.trim());
@@ -615,8 +713,8 @@ public final class Engine {
         }
     }
 
-    /** 校验 Magisk 在运行，再执行共享的 ebg-lsposed.sh（自动判断是否已在运行）。 */
-    private boolean runLsposedCore(boolean manual) throws Exception {
+    /** 校验 Magisk 在运行，再执行共享的 ebg-lsposed.sh（自动判断是否已在运行；repair 时强制重启）。 */
+    private boolean runLsposedCore(boolean manual, boolean repair) throws Exception {
         String mv = sh("/debug_ramdisk/magisk -v").trim();
         if (!mv.contains(":MAGISK:")) {
             if (manual) {
@@ -625,7 +723,11 @@ public final class Engine {
             log("Magisk 未运行，跳过 LSPosed");
             return false;
         }
-        String out = runRootFileAuto(RDIR + "/" + LSPOSED_SCRIPT);
+        if (repair) {
+            log("修复模式：强制重启 lspd + 软重启 zygote");
+        }
+        String out = runRootFileAuto(RDIR + "/" + LSPOSED_SCRIPT,
+                repair ? " --force" : "");
         if ((out.contains("未找到") && out.contains("service.sh"))
                 || out.contains("已禁用") || out.contains("待移除")) {
             log("Zygisk LSPosed 模块未安装或已禁用，跳过");
@@ -644,13 +746,18 @@ public final class Engine {
         throw new Abort("LSPosed 脚本执行异常: " + out.trim());
     }
 
-    /** 以 root 执行已推到 RDIR 的脚本文件（自动探测 root shell / hu / su 通道）。 */
-    private String runRootFileAuto(String remoteFile) throws Abort {
+    /** args 只允许传脚本支持的固定 flag（如 " --force"）。 */
+    private String runRootFileAuto(String remoteFile, String args) throws Abort {
         String name = remoteFile.substring(remoteFile.lastIndexOf('/') + 1);
         String cmd = "mkdir -p " + RROOT + " && chmod 700 " + RROOT + " && chown 0:0 " + RROOT
                 + " && cp " + remoteFile + " " + RROOT + "/" + name
                 + " && chmod 700 " + RROOT + "/" + name + " && chown 0:0 " + RROOT + "/" + name
-                + " && sh " + RROOT + "/" + name;
+                + " && sh " + RROOT + "/" + name + args;
+        return rootExec(cmd);
+    }
+
+    /** 以 root 执行命令：root shell → hu 中继 → su（有界探测，避免授权拒绝时卡死）。 */
+    private String rootExec(String cmd) throws Abort {
         if (rootViaShell) {
             return sh(cmd);
         }
@@ -727,10 +834,7 @@ public final class Engine {
                 + " && cp " + RDIR + "/" + name + " " + RROOT + "/" + name
                 + " && chmod 700 " + RROOT + "/" + name + " && chown 0:0 " + RROOT + "/" + name
                 + " && sh " + RROOT + "/" + name;
-        if (rootViaShell) {
-            return sh(cmd);
-        }
-        return sh(RDIR + "/hu -c '" + cmd + "'");
+        return rootExec(cmd);
     }
 
     private void pushAsset(Context ctx, String assetPath, String dest, int mode) throws Exception {
@@ -776,11 +880,7 @@ public final class Engine {
 
     /** 以 root 执行一条简单命令（不加引号嵌套的固定字符串用）。 */
     private void rootRun(String cmd) throws Abort {
-        if (rootViaShell) {
-            sh(cmd);
-        } else {
-            sh(RDIR + "/hu -c '" + cmd + "'");
-        }
+        rootExec(cmd);
     }
 
     private boolean waitPidGone(String pidFile, long timeoutMs) throws Abort {

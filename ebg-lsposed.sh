@@ -3,7 +3,6 @@
 #
 # 用法（MT 管理器终端 / adb shell / Termux / APK 流水线均可）：
 #   sh ebg-lsposed.sh                 自动 su 提权后执行：起 lspd -> 软重启 zygote
-#   sh ebg-lsposed.sh --install-manager   同上，并把模块自带管理器装到手机
 #   sh ebg-lsposed.sh --force         即使 lspd 已在运行也强制重启
 #   sh ebg-lsposed.sh --status        查看 lspd 与桥接状态（zygote 重启后约 15s 再跑）
 #
@@ -11,15 +10,12 @@
 
 MODDIR=/data/adb/modules/zygisk_lsposed
 LOGDIR=/data/adb/lspd/log
-MANAGER_PKG=org.lsposed.manager
 
 MODE=start
-INSTALL_MANAGER=0
 FORCE=0
 for arg in "$@"; do
     case "$arg" in
         --status) MODE=status ;;
-        --install-manager) INSTALL_MANAGER=1 ;;
         --force) FORCE=1 ;;
         *) echo "[lsposed] 未知参数: $arg" >&2; exit 2 ;;
     esac
@@ -147,7 +143,6 @@ if [ "$(id -u)" != "0" ]; then
     done
     [ -n "$SU" ] || die "找不到 su：请先用 APK 拿到本 boot 的临时 root"
     ARGS=""
-    [ "$INSTALL_MANAGER" = "1" ] && ARGS="$ARGS --install-manager"
     [ "$FORCE" = "1" ] && ARGS="$ARGS --force"
     say "未以 root 运行，尝试通过 $SU 提权…"
     if [ -n "$ARGS" ]; then
@@ -164,20 +159,6 @@ if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ]; then
 fi
 if [ -x /debug_ramdisk/magisk ] && ! /debug_ramdisk/magisk -v 2>/dev/null | grep -q ":MAGISK:"; then
     say "警告：/debug_ramdisk/magisk -v 没有返回 MAGISK，Magisk 可能未运行，Zygisk 注入不会生效"
-fi
-
-# ---- 可选：安装 LSPosed 管理器 ----
-if [ "$INSTALL_MANAGER" = "1" ]; then
-    if pm list packages 2>/dev/null | grep -q "$MANAGER_PKG"; then
-        say "LSPosed 管理器已安装（$MANAGER_PKG）"
-    else
-        apk="$MODDIR/manager.apk"
-        [ -f "$apk" ] || die "找不到模块自带管理器: $apk"
-        tmp=/data/local/tmp/lsposed-manager.apk
-        cp "$apk" "$tmp" && chmod 644 "$tmp" || die "复制 $apk 失败"
-        say "安装 LSPosed 管理器…"
-        pm install -r "$tmp" && rm -f "$tmp" || say "pm install 失败，可手动安装 $tmp"
-    fi
 fi
 
 # ---- 幂等：已运行则跳过重启 ----

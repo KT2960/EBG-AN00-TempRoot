@@ -18,6 +18,7 @@ public class RootService extends Service {
     private static final String EXTRA_MAGISK = "magisk";
     private static final String EXTRA_FORCE = "force";
     private static final String EXTRA_LSPOSED = "lsposed";
+    private static final String EXTRA_LSPOSED_REPAIR = "lsposed_repair";
 
     private PowerManager.WakeLock wakeLock;
     private Engine.Sink sink;
@@ -32,6 +33,12 @@ public class RootService extends Service {
     static void startLsposed(Context ctx) {
         Intent i = new Intent(ctx, RootService.class)
                 .putExtra(EXTRA_LSPOSED, true);
+        ctx.startForegroundService(i);
+    }
+
+    static void startLsposedRepair(Context ctx) {
+        Intent i = new Intent(ctx, RootService.class)
+                .putExtra(EXTRA_LSPOSED_REPAIR, true);
         ctx.startForegroundService(i);
     }
 
@@ -57,6 +64,7 @@ public class RootService extends Service {
         wakeLock.setReferenceCounted(false);
         wakeLock.acquire(20 * 60 * 1000L);
 
+        boolean lsposedRepair = intent != null && intent.getBooleanExtra(EXTRA_LSPOSED_REPAIR, false);
         boolean lsposedOnly = intent != null && intent.getBooleanExtra(EXTRA_LSPOSED, false);
         boolean magisk = intent == null || intent.getBooleanExtra(EXTRA_MAGISK, true);
         boolean force = intent != null && intent.getBooleanExtra(EXTRA_FORCE, false);
@@ -68,9 +76,7 @@ public class RootService extends Service {
 
             @Override
             public void onPhase(String phase, boolean running) {
-                if (wakeLock != null && !wakeLock.isHeld()) {
-                    wakeLock.acquire(20 * 60 * 1000L);
-                } else if (wakeLock != null) {
+                if (wakeLock != null) {
                     wakeLock.acquire(20 * 60 * 1000L); // 非引用计数：再次 acquire 会重置超时
                 }
                 NotificationManager nm = getSystemService(NotificationManager.class);
@@ -88,7 +94,9 @@ public class RootService extends Service {
             }
         };
         Engine.get().attach(sink);
-        boolean started = lsposedOnly ? Engine.get().startLsposed(this) : Engine.get().start(this, magisk, force);
+        boolean started = lsposedRepair ? Engine.get().startLsposedRepair(this)
+                : lsposedOnly ? Engine.get().startLsposed(this)
+                : Engine.get().start(this, magisk, force);
         if (!started) {
             release();
             stopSelf();

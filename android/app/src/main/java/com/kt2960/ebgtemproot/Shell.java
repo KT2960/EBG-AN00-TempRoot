@@ -44,9 +44,6 @@ final class Shell {
             this.error = error;
         }
 
-        String trim() {
-            return out.trim();
-        }
     }
 
     static ShizukuRemoteProcess open(String cmd) throws Exception {

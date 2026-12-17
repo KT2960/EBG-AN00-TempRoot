@@ -5,8 +5,17 @@ plugins {
 }
 
 // 设备端组件不在仓库里（见 README §2）：构建时从上游克隆目录复制进 APK assets。
-val upstream = (findProperty("upstream") as String?)?.let { file(it) }
+val upstreamRaw = (findProperty("upstream") as String?)?.let { file(it) }
     ?: file(System.getenv("EBG_REPO") ?: rootProject.projectDir.resolve("../_ebg/IonStack-EBG-main/repro").path)
+// 同时接受上游仓库根目录（含 repro/bin/...）和 repro 目录（含 bin/...）。
+val upstream = upstreamRaw.canonicalFile.let { cand ->
+    val repro = cand.resolve("repro")
+    if (!cand.resolve("bin/cve-2026-43499").isFile && repro.resolve("bin/cve-2026-43499").isFile) {
+        repro.canonicalFile
+    } else {
+        cand
+    }
+}
 val payloadAssets = layout.buildDirectory.dir("payload-assets")
 val repoRoot = rootProject.projectDir.resolve("..").canonicalFile
 val lsposedScript = repoRoot.resolve("ebg-lsposed.sh")
@@ -60,8 +69,8 @@ android {
         applicationId = "com.kt2960.ebgtemproot"
         minSdk = 26
         targetSdk = 33
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.2.0"
     }
 
     buildTypes {
