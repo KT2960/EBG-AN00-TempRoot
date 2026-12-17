@@ -8,13 +8,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.os.Build;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.method.ScrollingMovementMethod;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -39,22 +44,31 @@ public class MainActivity extends Activity implements Engine.Sink {
     private TextView tvShell;
     private TextView tvRoot;
     private TextView tvMagisk;
+    private TextView tvLsposed;
     private TextView tvDevice;
     private TextView tvKernel;
     private TextView tvBoot;
     private TextView tvPhase;
-    private TextView tvLog;
-    private ScrollView logScroll;
-    private View cardStatus;
-    private Button btnExpandLog;
+    private TextView tvGuideManager;
+    private TextView tvGuideSteps;
     private Button btnStart;
+    private Button btnLsposed;
+    private Button btnLsposedRepair;
+    private Button btnReboot;
     private Switch swMagisk;
+    private View homePage;
+    private View guidePage;
+    private TextView tabHome;
+    private TextView tabGuide;
+    private AlertDialog logDialog;
+    private TextView logDialogText;
+    private ScrollView logDialogScroll;
 
-    private boolean logExpanded;
     private boolean autoPending;
     private boolean autoForce;
     private boolean pendingAfterPerm;
     private boolean notifPrompted;
+    private boolean rootAcquired;
     private int probeGen;
 
     private final Runnable autoStartTask = this::startRun;
@@ -89,29 +103,38 @@ public class MainActivity extends Activity implements Engine.Sink {
         tvShell = findViewById(R.id.tvShell);
         tvRoot = findViewById(R.id.tvRoot);
         tvMagisk = findViewById(R.id.tvMagisk);
+        tvLsposed = findViewById(R.id.tvLsposed);
         tvDevice = findViewById(R.id.tvDevice);
         tvKernel = findViewById(R.id.tvKernel);
         tvBoot = findViewById(R.id.tvBoot);
         tvPhase = findViewById(R.id.tvPhase);
-        tvLog = findViewById(R.id.tvLog);
-        logScroll = findViewById(R.id.logScroll);
-        cardStatus = findViewById(R.id.cardStatus);
-        btnExpandLog = findViewById(R.id.btnExpandLog);
+        tvGuideManager = findViewById(R.id.tvGuideManager);
+        tvGuideSteps = findViewById(R.id.tvGuideSteps);
+        tvGuideManager.setText(formatGuide(getString(R.string.guide_manager)));
+        tvGuideSteps.setText(formatGuide(getString(R.string.guide_text)));
         btnStart = findViewById(R.id.btnStart);
+        btnLsposed = findViewById(R.id.btnLsposed);
+        btnLsposedRepair = findViewById(R.id.btnLsposedRepair);
         swMagisk = findViewById(R.id.swMagisk);
+        homePage = findViewById(R.id.homePage);
+        guidePage = findViewById(R.id.guidePage);
+        tabHome = findViewById(R.id.tabHome);
+        tabGuide = findViewById(R.id.tabGuide);
 
-        btnExpandLog.setOnClickListener(v -> toggleLogExpanded());
-        tvLog.setMovementMethod(new ScrollingMovementMethod());
+        tabHome.setOnClickListener(v -> selectTab(false));
+        tabGuide.setOnClickListener(v -> selectTab(true));
+        selectTab(false);
 
         btnStart.setOnClickListener(v -> startRun());
+        btnLsposed.setOnClickListener(v -> confirmLsposed(false));
+        btnLsposedRepair.setOnClickListener(v -> confirmLsposed(true));
         findViewById(R.id.btnGrant).setOnClickListener(v -> requestShizuku());
-        findViewById(R.id.btnReboot).setOnClickListener(v -> confirmReboot());
+        btnReboot = findViewById(R.id.btnReboot);
+        btnReboot.setOnClickListener(v -> confirmReboot());
         findViewById(R.id.btnRefresh).setOnClickListener(v -> refreshStatus());
         findViewById(R.id.btnCopy).setOnClickListener(v -> copyLog());
-        findViewById(R.id.btnClear).setOnClickListener(v -> {
-            Engine.get().clearLog();
-            tvLog.setText("");
-        });
+        findViewById(R.id.btnLogDetail).setOnClickListener(v -> showLogDialog());
+        findViewById(R.id.btnClear).setOnClickListener(v -> Engine.get().clearLog());
 
         binderReceivedListener = this::refreshStatus;
         binderDeadListener = () -> ui(() -> {
@@ -119,21 +142,17 @@ public class MainActivity extends Activity implements Engine.Sink {
             tvShell.setText("-");
             tvRoot.setText("-");
             tvMagisk.setText("-");
+            tvLsposed.setText("-");
+            rootAcquired = false;
+            syncRunUi();
         });
         Shizuku.addRequestPermissionResultListener(permResult);
         Shizuku.addBinderReceivedListener(binderReceivedListener);
         Shizuku.addBinderDeadListener(binderDeadListener);
 
         if (savedInstanceState != null) {
-            if (savedInstanceState.getBoolean("logExpanded", false)) {
-                logExpanded = true;
-                cardStatus.setVisibility(View.GONE);
-                btnExpandLog.setText(R.string.restore_log);
-            }
             pendingAfterPerm = savedInstanceState.getBoolean("pendingAfterPerm", false);
             notifPrompted = savedInstanceState.getBoolean("notifPrompted", false);
-            autoPending = savedInstanceState.getBoolean("autoPending", false);
-            autoForce = savedInstanceState.getBoolean("autoForce", false);
         }
 
         handleAutomationIntent(getIntent(), savedInstanceState != null);
@@ -150,8 +169,8 @@ public class MainActivity extends Activity implements Engine.Sink {
     protected void onStart() {
         super.onStart();
         Engine.get().attach(this);
-        tvLog.setText(Engine.get().logText());
         tvPhase.setText("当前阶段：" + Engine.get().phase());
+        updatePhaseColor(Engine.get().phase());
         syncRunUi();
         refreshStatus();
     }
@@ -165,11 +184,8 @@ public class MainActivity extends Activity implements Engine.Sink {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putBoolean("logExpanded", logExpanded);
         outState.putBoolean("pendingAfterPerm", pendingAfterPerm);
         outState.putBoolean("notifPrompted", notifPrompted);
-        outState.putBoolean("autoPending", autoPending);
-        outState.putBoolean("autoForce", autoForce);
     }
 
     @Override
@@ -202,15 +218,17 @@ public class MainActivity extends Activity implements Engine.Sink {
 
     @Override
     public void onLog(String line) {
-        if (isDestroyed()) {
-            return;
-        }
-        tvLog.append(line + "\n");
-        logScroll.post(() -> {
-            if (!isDestroyed()) {
-                logScroll.fullScroll(View.FOCUS_DOWN);
+        if (logDialog != null && logDialog.isShowing() && logDialogText != null) {
+            if (logDialogText.getText().toString().equals(getString(R.string.log_empty))) {
+                logDialogText.setText("");
             }
-        });
+            logDialogText.append(line + "\n");
+            logDialogScroll.post(() -> {
+                if (logDialog != null && logDialog.isShowing() && logDialogScroll != null) {
+                    logDialogScroll.fullScroll(View.FOCUS_DOWN);
+                }
+            });
+        }
     }
 
     @Override
@@ -219,16 +237,26 @@ public class MainActivity extends Activity implements Engine.Sink {
             return;
         }
         tvPhase.setText("当前阶段：" + phase);
+        updatePhaseColor(phase);
         syncRunUi();
     }
 
     @Override
     public void onFinished(boolean ok, long runId) {
-        if (isDestroyed()) {
+        if (isDestroyed() || runId != Engine.get().currentRunId()) {
             return;
         }
         syncRunUi();
-        toast(ok ? "完成：root 已生效（内存态）" : "失败：看日志最后一段");
+        updatePhaseColor(Engine.get().phase());
+        if (Engine.get().isLsposedRepairRun(runId)) {
+            toast(ok ? "LSPosed 修复指令已执行（若应用断开请重新打开查看）" : "LSPosed 修复失败：看日志最后一段");
+        } else if (Engine.get().isLsposedOnlyRun(runId)) {
+            toast(ok ? "LSPosed 已拉起（若应用断开请重新打开查看）" : "LSPosed 拉起失败：看日志最后一段");
+        } else if (ok && !Engine.get().isLastRunMagiskReady()) {
+            toast("完成：临时 root 已生效（未安装/未校验 Magisk）");
+        } else {
+            toast(ok ? "完成：root + Magisk 已生效（内存态）" : "失败：看日志最后一段");
+        }
         refreshStatus();
     }
 
@@ -236,8 +264,14 @@ public class MainActivity extends Activity implements Engine.Sink {
 
     private void syncRunUi() {
         boolean running = Engine.get().isRunning();
-        btnStart.setEnabled(!running);
-        btnStart.setText(running ? "执行中…" : "开始（一键临时 root）");
+        boolean rebooting = Engine.get().isRebooting();
+        boolean busy = running || rebooting;
+        btnStart.setEnabled(!busy);
+        btnStart.setText(running ? "执行中…" : (rebooting ? "重启中…" : getString(R.string.start)));
+        btnLsposed.setEnabled(!busy);
+        btnLsposedRepair.setEnabled(!busy && rootAcquired);
+        swMagisk.setEnabled(!busy);
+        btnReboot.setEnabled(!busy);
     }
 
     private void clearAutoPending() {
@@ -249,6 +283,11 @@ public class MainActivity extends Activity implements Engine.Sink {
         if (Engine.get().isRunning()) {
             clearAutoPending();
             toast("已有任务在运行");
+            return;
+        }
+        if (Engine.get().isRebooting()) {
+            clearAutoPending();
+            toast("正在重启，稍后再试");
             return;
         }
         boolean ping;
@@ -316,9 +355,11 @@ public class MainActivity extends Activity implements Engine.Sink {
             toast("已有任务在运行");
             return;
         }
+        if (Engine.get().isRebooting()) {
+            toast("正在重启，稍后再试");
+            return;
+        }
         clearAutoPending();
-        tvLog.setText("");
-        Engine.get().clearLog();
         try {
             RootService.startRun(this, swMagisk.isChecked(), force);
         } catch (RuntimeException e) {
@@ -349,9 +390,91 @@ public class MainActivity extends Activity implements Engine.Sink {
         }
     }
 
+    private void confirmLsposed(boolean repair) {
+        if (Engine.get().isRunning()) {
+            toast("已有任务在运行");
+            return;
+        }
+        if (Engine.get().isRebooting()) {
+            toast("正在重启，稍后再试");
+            return;
+        }
+        if (repair && !rootAcquired) {
+            toast("尚未获取 root：请先完成一键临时 root");
+            return;
+        }
+        String title = repair ? "一键修复 LSPosed 框架？" : "拉起 LSPosed？";
+        String msg = repair
+                ? "流程：停止旧 lspd → 重写检测基线 → 启动 lspd → 软重启 zygote。"
+                    + "\n\n需要本 boot 已获取 root 且 Magisk 在运行；重启 zygote 会短暂闪屏/黑屏，"
+                    + "本应用可能被系统断开，等 15~25 秒后重新打开应用即可查看状态。"
+                : "流程：启动 lspd → 软重启 zygote。需要本 boot 已获取 root 并安装 Magisk。"
+                    + "\n\n重启 zygote 会短暂闪屏/黑屏，本应用可能被系统断开，属正常现象；"
+                    + "等 15~25 秒后重新打开应用即可查看状态。";
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setNegativeButton("取消", null)
+                .setPositiveButton(repair ? "修复" : "拉起", (d, w) -> launchLsposed(repair))
+                .show();
+    }
+
+    private void launchLsposed(boolean repair) {
+        if (isDestroyed() || isFinishing()) {
+            return;
+        }
+        if (Engine.get().isRunning()) {
+            toast("已有任务在运行");
+            return;
+        }
+        if (Engine.get().isRebooting()) {
+            toast("正在重启，稍后再试");
+            return;
+        }
+        if (repair && !rootAcquired) {
+            toast("尚未获取 root：请先完成一键临时 root");
+            return;
+        }
+        boolean ping;
+        try {
+            ping = Shizuku.pingBinder();
+        } catch (Throwable t) {
+            ping = false;
+        }
+        if (!ping) {
+            toast("Shizuku 未运行，正在打开 Shizuku");
+            openShizuku();
+            return;
+        }
+        try {
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                toast(repair ? "请先授权 Shizuku 再点「一键修复 LSPosed」" : "请先授权 Shizuku 再点「拉起 LSPosed」");
+                Shizuku.requestPermission(REQ_SHIZUKU);
+                return;
+            }
+        } catch (Throwable t) {
+            toast("Shizuku 状态读取失败，请重试");
+            refreshStatus();
+            return;
+        }
+        try {
+            if (repair) {
+                RootService.startLsposedRepair(this);
+            } else {
+                RootService.startLsposed(this);
+            }
+        } catch (RuntimeException e) {
+            toast("无法启动前台服务：" + e.getMessage());
+        }
+    }
+
     private void confirmReboot() {
         if (Engine.get().isRunning()) {
             toast("任务运行中，不能重启");
+            return;
+        }
+        if (Engine.get().isRebooting()) {
+            toast("已经在重启中");
             return;
         }
         new AlertDialog.Builder(this)
@@ -359,14 +482,82 @@ public class MainActivity extends Activity implements Engine.Sink {
                 .setMessage("用于清掉本 boot 的残留（每 boot 只能打一次链）。"
                         + "\n重启后 Shizuku 服务会停止，需要重新启动 Shizuku 再回到本应用。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("重启", (d, w) -> Engine.get().reboot())
+                .setPositiveButton("重启", (d, w) -> {
+                    if (Engine.get().reboot()) {
+                        syncRunUi();
+                    }
+                })
                 .show();
     }
 
     private void copyLog() {
+        copyLogText(Engine.get().logText());
+    }
+
+    private void copyLogText(String text) {
+        if (text == null || text.isEmpty()) {
+            toast("暂无日志");
+            return;
+        }
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("ebg-root-log", Engine.get().logText()));
+        cm.setPrimaryClip(ClipData.newPlainText("ebg-root-log", text));
         toast("日志已复制");
+    }
+
+    private void selectTab(boolean guide) {
+        guidePage.setVisibility(guide ? View.VISIBLE : View.GONE);
+        homePage.setVisibility(guide ? View.GONE : View.VISIBLE);
+        tabGuide.setTextColor(getColor(guide ? R.color.accent : R.color.muted));
+        tabHome.setSelected(!guide);
+        tabGuide.setSelected(guide);
+        tabHome.setTextColor(getColor(guide ? R.color.muted : R.color.accent));
+        tabGuide.setTypeface(null, guide ? Typeface.BOLD : Typeface.NORMAL);
+        tabHome.setTypeface(null, guide ? Typeface.NORMAL : Typeface.BOLD);
+    }
+
+    private void showLogDialog() {
+        String text = Engine.get().logText();
+        if (text == null || text.isEmpty()) {
+            text = getString(R.string.log_empty);
+        }
+        logDialogText = new TextView(this);
+        logDialogText.setText(text);
+        logDialogText.setTypeface(Typeface.MONOSPACE);
+        logDialogText.setTextSize(12f);
+        logDialogText.setTextColor(getColor(R.color.text));
+        logDialogText.setTextIsSelectable(true);
+        logDialogScroll = new ScrollView(this);
+        logDialogScroll.setBackgroundResource(R.drawable.bg_log);
+        int pad = (int) (10 * getResources().getDisplayMetrics().density);
+        logDialogScroll.setPadding(pad, pad, pad, pad);
+        logDialogScroll.addView(logDialogText, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
+        logDialogScroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        logDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.log_dialog_title)
+                .setView(logDialogScroll)
+                .setPositiveButton(R.string.copy_log, (d, w) -> {
+                    String cur = logDialogText != null ? logDialogText.getText().toString() : "";
+                    if (cur.equals(getString(R.string.log_empty))) {
+                        cur = "";
+                    }
+                    copyLogText(cur);
+                })
+                .setNegativeButton(R.string.close, null)
+                .create();
+        logDialog.setOnDismissListener(d -> {
+            logDialog = null;
+            logDialogText = null;
+            logDialogScroll = null;
+        });
+        logDialog.show();
+        logDialogScroll.post(() -> {
+            if (logDialogScroll != null) {
+                logDialogScroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
     }
 
     private void openShizuku() {
@@ -409,20 +600,6 @@ public class MainActivity extends Activity implements Engine.Sink {
         main.postDelayed(autoStartTask, 1500);
     }
 
-    /** 放大日志：收起状态卡，把日志区扩到接近整屏；再点还原。 */
-    private void toggleLogExpanded() {
-        logExpanded = !logExpanded;
-        cardStatus.setVisibility(logExpanded ? View.GONE : View.VISIBLE);
-        btnExpandLog.setText(logExpanded ? R.string.restore_log : R.string.expand_log);
-        if (logExpanded) {
-            logScroll.post(() -> {
-                if (!isDestroyed()) {
-                    logScroll.fullScroll(View.FOCUS_DOWN);
-                }
-            });
-        }
-    }
-
     private void refreshStatus() {
         if (isDestroyed()) {
             return;
@@ -454,6 +631,8 @@ public class MainActivity extends Activity implements Engine.Sink {
         tvShizuku.setText(granted ? "已授权 · v" + ver : "未授权（点「授权」）");
         if (!granted) {
             probeGen++;
+            rootAcquired = false;
+            syncRunUi();
             return;
         }
         final int gen = ++probeGen;
@@ -469,9 +648,11 @@ public class MainActivity extends Activity implements Engine.Sink {
                     + "if [ -e $p ]; then b=$(awk '/^btime/{print $2}' /proc/stat); m=$(stat -c %Y $p 2>/dev/null); "
                     + "if [ -n \"$m\" ] && [ \"$m\" -lt \"$b\" ]; then echo CLEAN; else echo POISON; fi; "
                     + "else echo CLEAN; fi", 20000);
-            Shell.Result hu = Shell.run(Engine.RDIR + "/hu -c id", 15000);
+            Shell.Result hu = Shell.run("if [ -x " + Engine.RDIR + "/hu ]; then " + Engine.RDIR
+                    + "/hu -c id; elif [ -x /data/local/tmp/hu ]; then /data/local/tmp/hu -c id; fi", 15000);
             Shell.Result su = Shell.run("/debug_ramdisk/su -c id", 15000);
             Shell.Result mag = Shell.run("/debug_ramdisk/magisk -v", 15000);
+            Shell.Result lsp = Shell.run("pidof lspd", 15000);
             for (Shell.Result r : new Shell.Result[]{id, model, krel, boot, hu, su, mag}) {
                 if (r.timedOut || r.error != null) {
                     return; // 探测途中 Shizuku 异常：保留旧状态，别用空结果覆盖
@@ -479,7 +660,11 @@ public class MainActivity extends Activity implements Engine.Sink {
             }
             final String rootText;
             final boolean rootOk;
-            if (hu.out.contains("uid=0") && !hu.timedOut && hu.error == null) {
+            boolean shizukuRoot = id.error == null && !id.timedOut && id.out.contains("uid=0");
+            if (shizukuRoot) {
+                rootText = "已获取（Shizuku 以 root 运行）" + suffixUid(id.out);
+                rootOk = true;
+            } else if (hu.out.contains("uid=0") && !hu.timedOut && hu.error == null) {
                 rootText = "已获取（hu 中继存活）" + suffixUid(hu.out);
                 rootOk = true;
             } else if (su.out.contains("uid=0") && !su.timedOut && su.error == null) {
@@ -492,21 +677,52 @@ public class MainActivity extends Activity implements Engine.Sink {
             String m = mag.out.trim().replace("\n", " ");
             final String magText = m.contains(":MAGISK:") ? m : "未安装（重启后失效，需要重装）";
             final boolean magOk = m.contains(":MAGISK:");
+            final String lspText;
+            final int lspColor;
+            String lspPid = "";
+            if (lsp.error == null && !lsp.timedOut) {
+                for (String ln : lsp.out.split("\n")) {
+                    ln = ln.trim();
+                    if (ln.matches("[0-9 ]+")) {
+                        lspPid = ln;
+                    }
+                }
+            }
+            boolean lspBridge = false;
+            if (!lspPid.isEmpty()) {
+                String st = Engine.get().probeLsposedStatus();
+                lspBridge = st != null && st.contains("桥接: 已连接");
+            }
+            if (!lspPid.isEmpty() && lspBridge) {
+                lspText = "运行中（pid " + lspPid + "，桥接正常）";
+                lspColor = R.color.accent;
+            } else if (!lspPid.isEmpty()) {
+                lspText = "进程在（pid " + lspPid + "，桥接未确认）";
+                lspColor = R.color.warn;
+            } else {
+                lspText = rootOk ? "未运行（点「拉起 LSPosed」或「一键修复」）" : "未运行（需先获取 root）";
+                lspColor = R.color.muted;
+            }
             final String bootText = boot.out.trim().replace("\n", "  ");
             final String idText = id.out.trim();
+            final String idDisplay = uidLabel(idText);
             final String modelText = model.out.replace("\n", " · ").trim();
             final String krelText = krel.out.trim();
             ui(() -> {
                 if (gen != probeGen) {
                     return;
                 }
+                rootAcquired = rootOk;
+                syncRunUi();
                 Log.i("EbgRoot", "probe id=" + idText + " model=" + modelText + " kernel=" + krelText
-                        + " root=" + rootText + " magisk=" + magText);
-                tvShell.setText(idText);
+                        + " root=" + rootText + " magisk=" + magText + " lsposed=" + lspText);
+                tvShell.setText(idDisplay);
                 tvRoot.setText(rootText);
                 tvRoot.setTextColor(getColor(rootOk ? R.color.accent : R.color.muted));
                 tvMagisk.setText(magText);
                 tvMagisk.setTextColor(getColor(magOk ? R.color.accent : R.color.muted));
+                tvLsposed.setText(lspText);
+                tvLsposed.setTextColor(getColor(lspColor));
                 tvDevice.setText(modelText);
                 tvKernel.setText(krelText);
                 tvBoot.setText(bootText);
@@ -518,9 +734,12 @@ public class MainActivity extends Activity implements Engine.Sink {
         tvShell.setText("-");
         tvRoot.setText("-");
         tvMagisk.setText("-");
+        tvLsposed.setText("-");
         tvDevice.setText("-");
         tvKernel.setText("-");
         tvBoot.setText("-");
+        rootAcquired = false;
+        syncRunUi();
     }
 
     private void ui(Runnable r) {
@@ -529,6 +748,52 @@ public class MainActivity extends Activity implements Engine.Sink {
                 r.run();
             }
         });
+    }
+
+    private static String uidLabel(String idOut) {
+        String t = idOut == null ? "" : idOut.trim();
+        int sp = t.indexOf(' ');
+        return sp > 0 ? t.substring(0, sp) : t;
+    }
+
+    private CharSequence formatGuide(String raw) {
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        String[] blocks = raw.split("\n\n");
+        for (int i = 0; i < blocks.length; i++) {
+            String block = blocks[i];
+            int nl = block.indexOf('\n');
+            String head = nl >= 0 ? block.substring(0, nl) : block;
+            String body = nl >= 0 ? block.substring(nl + 1) : "";
+            if (i > 0) {
+                out.append("\n\n");
+            }
+            int hs = out.length();
+            out.append(head);
+            out.setSpan(new StyleSpan(Typeface.BOLD), hs, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            out.setSpan(new ForegroundColorSpan(getColor(R.color.accent)), hs, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (!body.isEmpty()) {
+                out.append("\n").append(body);
+            }
+        }
+        return out;
+    }
+
+    private void updatePhaseColor(String phase) {
+        if (tvPhase == null) {
+            return;
+        }
+        String p = phase == null ? "" : phase;
+        int color;
+        if (p.contains("失败")) {
+            color = R.color.danger;
+        } else if (p.contains("完成") || p.contains("已启动") || p.contains("已修复")) {
+            color = R.color.accent;
+        } else if (p.contains("空闲")) {
+            color = R.color.muted;
+        } else {
+            color = R.color.warn;
+        }
+        tvPhase.setTextColor(getColor(color));
     }
 
     private static String suffixUid(String idOut) {

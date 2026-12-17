@@ -37,6 +37,7 @@ PC(Windows) ──adb──> EBG-AN00
 | 路径 | 内容 |
 |---|---|
 | `ebg-temproot.sh` | 一键脚本：重启 → 提权 → 自检 → Magisk → `su` 授权 |
+| `ebg-lsposed.sh` | 设备侧 LSPosed 拉起/查询/强制修复脚本（PC 自动流程与 APK 共用） |
 | `docs/` | 详细文档：实测记录、适配、优化 |
 | `_ebg/config_filtered.txt` | 设备 `/proc/config.gz` 关键配置 |
 | `_ebg/run/` | 实测证据日志（`final_evidence.txt`、`reroot_evidence.txt`、`prev/`） |
@@ -88,6 +89,7 @@ _ebg/IonStack-EBG-main/repro/payload/magisk-43499-device.sh
 bash ebg-temproot.sh                  # 重启 -> 提权 -> 自检 -> Magisk -> su 授权
 bash ebg-temproot.sh --no-magisk      # 只要临时 root
 bash ebg-temproot.sh --no-reboot      # 本 boot 还没打过链时用（否则必然失败）
+bash ebg-temproot.sh --no-lsposed     # 不自动拉起 LSPosed
 bash ebg-temproot.sh --force-offsets  # 跳过机型/内核 build 闸门（换固件调试时用）
 ```
 
@@ -139,8 +141,8 @@ Shizuku 服务同样需要重新启动。细节、限制与自动化参数见 `d
 
 1. 临时性：root/Magisk 重启即失效
 2. 页捕获成功率受 boot 状态影响；旧预编译约 50%，本地重编 + ENOTTY 重试门后实测连续 4/4
-3. 需要 PC 侧 adb（无纯手机端入口）
-4. Zygisk Next / LSPosed 不在本方案（上游 `repro/一键root.sh` 已含）
+3. 手机端 APK 需通过 Shizuku 获取 shell（uid 2000），重启后需重新启动 Shizuku；APK 不安装 Magisk 管理器，需要图形界面时手动安装官方 Magisk v31.1 管理器
+4. LSPosed 支持需已安装并启用的 Zygisk LSPosed 模块（本工具不会自行安装 LSPosed 模块或管理器；内置 `ebg-lsposed.sh` 仅提供拉起/快速修复，PC 自动步骤可用 `--no-lsposed` 关闭），不含其他 Zygisk 框架
 5. KernelSU 不可用（该内核无 `CONFIG_KPROBES`）
 6. 无开机自动恢复 watcher
 

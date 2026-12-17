@@ -19,6 +19,7 @@
 #     bash ebg-temproot.sh                 # 重启 -> 提权 -> Magisk -> 自检
 #     bash ebg-temproot.sh --no-reboot     # 本 boot 还没打过链时用
 #     bash ebg-temproot.sh --no-magisk     # 只要临时 root，不装 Magisk
+#     bash ebg-temproot.sh --no-lsposed    # 不自动拉起 LSPosed
 #     bash ebg-temproot.sh --force-offsets # 跳过机型/内核 build 闸门（换固件调试时用）
 #
 #   兼容性（重要）:
@@ -39,10 +40,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 if command -v cygpath >/dev/null 2>&1; then HERE="$(cygpath -m "$HERE")"; fi
 REPO="${EBG_REPO:-$HERE/_ebg/IonStack-EBG-main}"
 ADB="${REPRO_ADB:-adb}"
-# 探测可用的 Python 解释器（能成功执行才算可用）；找不到就跳过偏移比对。
+# 探测可用的 Python 解释器（能成功执行并输出才算可用）；找不到则偏移未校验。
 PY=""
-for c in python py; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'print(1)' >/dev/null 2>&1; then
+for c in python python3 py; do
+  if command -v "$c" >/dev/null 2>&1 && [ "$("$c" -c 'print(1)' 2>/dev/null)" = "1" ]; then
     PY="$c"; break
   fi
 done
@@ -64,16 +65,25 @@ ANCHORS="security_hook_heads:26209f8 ashmem_misc:3b030f8 ashmem_fops:2ed2bd0 ini
 
 DO_REBOOT=1
 DO_MAGISK=1
+DO_LSPOSED=1
 ALLOW_OFFSET_MISMATCH=0
 for a in "$@"; do
   case "$a" in
     --no-reboot) DO_REBOOT=0 ;;
     --no-magisk) DO_MAGISK=0 ;;
+    --no-lsposed) DO_LSPOSED=0 ;;
     --force-offsets) ALLOW_OFFSET_MISMATCH=1 ;;
     *) echo "未知参数: $a"; exit 2 ;;
   esac
 done
 mkdir -p "$LOGDIR"
+cleanup(){
+  rm -f "$LOGDIR"/_*.sh 2>/dev/null
+  if command -v "$ADB" >/dev/null 2>&1; then
+    "$ADB" shell 'rm -f /data/local/tmp/_hs.sh' >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
 
 say(){ printf '%s\n' "$*" | tee -a "$LOG"; }
 step(){ say ""; say "==== $* ===="; }
@@ -82,7 +92,7 @@ uptime_s(){ dsh 'cut -d" " -f1 /proc/uptime' | cut -d. -f1; }
 wait_boot(){ local bc=""; for i in $(seq 1 60); do bc=$(dsh getprop sys.boot_completed); [ "$bc" = "1" ] && break; sleep 5; done; echo "$bc"; }
 # 设备端 hu 客户端：-c 单条命令；复杂命令走 -f 脚本文件（避免 Windows adb 吃引号）
 hrun(){ "$ADB" shell "/data/local/tmp/hu -c \"$1\"" 2>&1 | tr -d '\r'; }
-hfile(){ "$ADB" push "$1" /data/local/tmp/_hs.sh >/dev/null 2>&1; "$ADB" shell '/data/local/tmp/hu -f /data/local/tmp/_hs.sh' 2>&1 | tr -d '\r'; }
+hfile(){ "$ADB" push "$1" /data/local/tmp/_hs.sh >/dev/null 2>&1 || { echo "!! 推送 $1 失败"; return 1; }; "$ADB" shell '/data/local/tmp/hu -f /data/local/tmp/_hs.sh' 2>&1 | tr -d '\r'; "$ADB" shell 'rm -f /data/local/tmp/_hs.sh' >/dev/null 2>&1 || true; }
 # addr - text -> 纯十六进制偏移（64 位地址不能用 shell 算术）
 hexdiff(){ [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${PY:-}" ] || return 1; "$PY" -c "import sys;print('%x'%(int(sys.argv[1],16)-int(sys.argv[2],16)))" "$1" "$2" 2>/dev/null; }
 # uname -v 的原始格式是 "#1 SMP PREEMPT Thu Nov 27 14:40:58 CST 2025"，
@@ -125,7 +135,7 @@ esac
 [ "$DEV_KREL" = "$EXPECT_KREL" ] || { GATE_FAIL=1; say "!! 内核版本 $DEV_KREL != 期望 $EXPECT_KREL"; }
 DEV_KISO=$(kbuild_iso "$DEV_KV")
 if [ -z "${DEV_KISO:-}" ]; then
-  say "（uname -v 里的日期解析失败，跳过 build 比对：$DEV_KV）"
+  GATE_FAIL=1; say "!! 内核 build 日期解析失败（uname -v: $DEV_KV）"
 elif [ "$DEV_KISO" != "$EXPECT_KVBUILD" ]; then
   GATE_FAIL=1; say "!! 内核 build=$DEV_KISO != 期望 $EXPECT_KVBUILD（OTA 换过内核，偏移需重算）"
 else
@@ -163,7 +173,28 @@ step "2/6 推二进制 + 泄露 KASLR"
 "$ADB" push "$BIN/cve-2026-43499" /data/local/tmp/cve_ebg.so >/dev/null || exit 3
 "$ADB" push "$BIN/hu" /data/local/tmp/hu >/dev/null || exit 3
 "$ADB" push "$BIN/slide-ebg.so" /data/local/tmp/slideonly.so >/dev/null || exit 3
-dsh 'chmod 755 /data/local/tmp/cve_ebg.so /data/local/tmp/hu /data/local/tmp/slideonly.so; rm -f /data/local/tmp/exp.log /data/local/tmp/.cve_miscfops_poison /data/local/tmp/slideout.log'
+dsh 'chmod 755 /data/local/tmp/cve_ebg.so /data/local/tmp/hu /data/local/tmp/slideonly.so; rm -f /data/local/tmp/exp.log /data/local/tmp/slideout.log'
+POISON=/data/local/tmp/.cve_miscfops_poison
+if [ "$(dsh "test -e $POISON && echo YES || echo NO")" = "YES" ]; then
+  CUR_BOOT=$(dsh 'cat /proc/sys/kernel/random/boot_id' | tr -d '[:space:]')
+  OLD_BOOT=$(dsh "cat $POISON 2>/dev/null" | tr -d '[:space:]')
+  if [ -z "$CUR_BOOT" ] || [ -z "$OLD_BOOT" ]; then
+    say "!! 检测到 poison 残留（$POISON），但无法读取 boot_id（当前='${CUR_BOOT}' 残留='${OLD_BOOT}'）"
+    say "!! 无法确认是否本 boot 已打过链，保守中止；请先重启设备再重跑（不会删除该文件）"
+    exit 4
+  fi
+  if [ "$CUR_BOOT" = "$OLD_BOOT" ]; then
+    say "!! 本 boot 已打过链（poison 残留 boot_id 与当前一致），继续只会在 panic 边缘反复失败"
+    say "!! 请先重启设备再重跑（不会删除该文件）"
+    exit 4
+  fi
+  say "清理上次 boot 的 poison 残留（boot_id 与当前不同）"
+  dsh "rm -f $POISON"
+  if [ "$(dsh "test -e $POISON && echo YES || echo NO")" = "YES" ]; then
+    say "!! poison 残留清理失败，请手动删除 $POISON 后重启重试"
+    exit 4
+  fi
+fi
 dsh 'cd /data/local/tmp; HKIP_GATE_PATH_ENV=/data/local/tmp/.hkip_oc FOPS_PAGE_DRY_RUN=1 LD_PRELOAD=/data/local/tmp/slideonly.so /system/bin/true > /data/local/tmp/slideout.log 2>&1'
 BASE=$(dsh 'grep -a "slide-kaslr-ok" /data/local/tmp/slideout.log' | tail -1 | sed -n 's/.*base=\([0-9a-f]*\).*/\1/p')
 say "slide base=${BASE:-<空>}"
@@ -192,22 +223,26 @@ step "4/6 能力 + 偏移自检（permissive / kallsyms 5 符号）"
   printf '%s\n' '#!/system/bin/sh'
   printf '%s\n' 'echo "id=$(id)"'
   printf '%s\n' 'mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK && umount /data/local/tmp/mtc; rmdir /data/local/tmp/mtc 2>/dev/null'
-  printf '%s\n' 'echo 0 > /proc/sys/kernel/kptr_restrict'
+  printf '%s\n' 'OLD_KPTR=$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null)'
+  printf '%s\n' '[ -n "$OLD_KPTR" ] && echo 0 > /proc/sys/kernel/kptr_restrict'
+  printf '%s\n' "trap '[ -n \"\$OLD_KPTR\" ] && echo \"\$OLD_KPTR\" > /proc/sys/kernel/kptr_restrict' EXIT"
   printf '%s\n' "echo \"TEXT=\$(grep -m1 ' _text\$' /proc/kallsyms | cut -d' ' -f1)\""
   for kv in $ANCHORS; do
     n=${kv%%:*}
     printf '%s\n' "echo \"SYM $n \$(grep -m1 ' $n\$' /proc/kallsyms | cut -d' ' -f1)\""
   done
 } > "$LOGDIR/_selfcheck.sh"
-SC=$(hfile "$LOGDIR/_selfcheck.sh"); printf '%s\n' "$SC" | tee -a "$LOG"
+SC=$(hfile "$LOGDIR/_selfcheck.sh") || { say "!! 推送/执行自检脚本失败（exit 3）：$SC"; exit 3; }
+say "$SC"
 
 TEXT=$(printf '%s\n' "$SC" | sed -n 's/^TEXT=//p' | head -1)
-MATCH=0; TOTAL=0
+MATCH=0; TOTAL=0; VERIFIED=0
 if [ -z "${PY:-}" ]; then
-  say "!! 无可用 Python 解释器，跳过偏移比对（原值见上，人工核对 EBG-ADAPTATION.md §9）"
+  say "!! 无可用 Python 解释器（python/python3/py 均不可用），偏移未校验（原值见上，人工核对 EBG-ADAPTATION.md §9）"
 elif [ -z "${TEXT:-}" ] || [ "$TEXT" = "0000000000000000" ]; then
-  say "!! 拿不到 _text（kallsyms 仍受限），跳过偏移比对"
+  say "!! 拿不到 _text（kallsyms 仍受限），偏移未校验"
 else
+  VERIFIED=1
   say "偏移自检（_text=0x$TEXT）:"
   for kv in $ANCHORS; do
     n=${kv%%:*}; exp=${kv##*:}
@@ -221,17 +256,24 @@ else
     fi
   done
 fi
-if [ "$TOTAL" -gt 0 ] && [ "$MATCH" -eq "$TOTAL" ]; then
+if [ "$VERIFIED" = "1" ] && [ "$TOTAL" -gt 0 ] && [ "$MATCH" -eq "$TOTAL" ]; then
   say "偏移自检: $MATCH/$TOTAL MATCH —— 与基线内核一致"
-else
+elif [ "$VERIFIED" = "1" ]; then
   say "偏移自检: $MATCH/${TOTAL:-?} —— 本表与当前内核不一致"
   if [ "$ALLOW_OFFSET_MISMATCH" = "0" ] && [ "$DO_MAGISK" = "1" ]; then
-    say "!! 跳过 Magisk 安装（偏移不可信时继续写内核风险高）；要强行继续加 --force-offsets"
+    say "!! 跳过 Magisk 安装（偏移与基线不一致时继续写内核风险高）；要强行继续加 --force-offsets"
+    DO_MAGISK=0
+  fi
+else
+  say "偏移自检: 未校验（未执行符号比对）"
+  if [ "$ALLOW_OFFSET_MISMATCH" = "0" ] && [ "$DO_MAGISK" = "1" ]; then
+    say "!! 跳过 Magisk 安装（偏移未校验，无法确认与当前内核一致）；要强行继续加 --force-offsets"
     DO_MAGISK=0
   fi
 fi
 
 step "5/6 Magisk 31.1 live 安装 + su 授权"
+MAG=""
 if [ "$DO_MAGISK" = "1" ]; then
   dsh "mkdir -p $RDIR/assets"
   for f in magisk magisk32 magiskboot magiskinit magiskpolicy busybox; do
@@ -243,11 +285,11 @@ if [ "$DO_MAGISK" = "1" ]; then
   "$ADB" push "$PAYLOAD/magisk-43499-device.sh" "$RDIR/setup.sh" >/dev/null 2>&1
   printf '%s\n' '#!/system/bin/sh' \
     "chmod -R 755 $RDIR" \
-    'mkdir -p /dev/.hagisk_dev; chmod 777 /dev/.hagisk_dev' \
+    'mkdir -p /dev/.hagisk_dev && chmod 700 /dev/.hagisk_dev && chown 0:0 /dev/.hagisk_dev' \
     "setsid sh $RDIR/setup.sh up > /data/local/tmp/oc_setup.log 2>&1 < /dev/null &" \
     'echo LAUNCHED' > "$LOGDIR/_launch_setup.sh"
-  hfile "$LOGDIR/_launch_setup.sh"
-  MAG=""
+  LSOUT=$(hfile "$LOGDIR/_launch_setup.sh") || { say "!! 推送/执行 Magisk 启动脚本失败（exit 3）：$LSOUT"; exit 3; }
+  say "$LSOUT"
   LAST=""
   # 注意：magiskd 还没起来时 magisk -v 会打印 "Cannot connect to daemon..."，
   # 那不是成功值；只认 "31.1:MAGISK:R" 这种版本行。
@@ -268,7 +310,8 @@ $M --sqlite "INSERT OR REPLACE INTO policies(uid,policy,until,logging,notificati
 $M --sqlite "SELECT uid,policy FROM policies"
 EOS
     sed -i "s/__UID__/$SHELL_UID/" "$LOGDIR/_su_grant.sh"
-    hfile "$LOGDIR/_su_grant.sh" | tee -a "$LOG"
+    GRANTOUT=$(hfile "$LOGDIR/_su_grant.sh") || { say "!! 推送/执行 su 授权脚本失败（exit 3）：$GRANTOUT"; exit 3; }
+    say "$GRANTOUT"
   else
     say "!! Magisk 安装失败，看 /data/local/tmp/oc_setup.log"
   fi
@@ -277,10 +320,73 @@ else
 fi
 
 step "6/6 自检"
-say "su      : $(dsh 'su -c id')"
+SU_ID=$(dsh 'su -c id')
+say "su      : $SU_ID"
 say "magisk  : $(dsh '/debug_ramdisk/magisk -v')"
 say "permiss.: $(dsh 'su -c "mkdir -p /data/local/tmp/mtc && mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK && umount /data/local/tmp/mtc; rmdir /data/local/tmp/mtc 2>/dev/null"')"
 say "hu      : $(hrun 'id')"
+
+LSP_ROOT_OK=0
+case "$SU_ID" in *uid=0*) LSP_ROOT_OK=1 ;; esac
+if [ "$DO_LSPOSED" = "1" ] && [ "$DO_MAGISK" = "1" ] && [ -n "$MAG" ] && [ "$LSP_ROOT_OK" = "1" ]; then
+  step "LSPosed 拉起"
+  MOD_OK=$(hrun "test -f /data/adb/modules/zygisk_lsposed/service.sh && [ ! -e /data/adb/modules/zygisk_lsposed/disable ] && [ ! -e /data/adb/modules/zygisk_lsposed/remove ] && echo YES || echo NO")
+  if [ "$MOD_OK" = "YES" ]; then
+    LSP_LOCAL="$HERE/ebg-lsposed.sh"
+    if [ -f "$LSP_LOCAL" ]; then
+      if "$ADB" push "$LSP_LOCAL" /data/local/tmp/ebg-lsposed.sh >/dev/null 2>&1; then
+        ROOT_DIR=/data/local/tmp/ebg-root
+        COPY_CMD="mkdir -p $ROOT_DIR && chmod 700 $ROOT_DIR && chown 0:0 $ROOT_DIR && cp /data/local/tmp/ebg-lsposed.sh $ROOT_DIR/ebg-lsposed.sh && chmod 700 $ROOT_DIR/ebg-lsposed.sh && chown 0:0 $ROOT_DIR/ebg-lsposed.sh && rm -f /data/local/tmp/ebg-lsposed.sh && echo LSP_COPY_OK"
+        COPY_OUT=$(hrun "$COPY_CMD")
+        dsh 'rm -f /data/local/tmp/ebg-lsposed.sh' >/dev/null 2>&1
+        case "$COPY_OUT" in
+          *LSP_COPY_OK*)
+            LO=$(hrun "sh $ROOT_DIR/ebg-lsposed.sh")
+            say "$LO"
+            case "$LO" in
+              *"已触发"*|*"跳过重启"*|*"已在运行"*)
+                LSP_OK=0
+                ST=""
+                for i in $(seq 1 12); do
+                  sleep 3
+                  ST=$(hrun "sh $ROOT_DIR/ebg-lsposed.sh --status")
+                  case "$ST" in
+                    *"桥接: 已连接"*) LSP_OK=1; break ;;
+                  esac
+                done
+                say "$ST"
+                if [ "$LSP_OK" = "1" ]; then
+                  say "LSPosed 已拉起"
+                else
+                  say "!! LSPosed 未确认就绪（看上方日志；root/Magisk 不受影响）"
+                fi
+                ;;
+              *)
+                say "!! LSPosed 启动失败（见上方输出）"
+                ;;
+            esac
+            ;;
+          *)
+            say "!! 准备 LSPosed 脚本失败：$COPY_OUT"
+            ;;
+        esac
+      else
+        say "!! 推送 ebg-lsposed.sh 失败，跳过 LSPosed"
+      fi
+    else
+      say "!! 找不到 $LSP_LOCAL，跳过 LSPosed"
+    fi
+  else
+    say "未安装/已禁用 Zygisk LSPosed 模块，跳过"
+  fi
+else
+  if [ "$DO_LSPOSED" = "0" ]; then
+    say "跳过 LSPosed（--no-lsposed）"
+  else
+    say "跳过 LSPosed（Magisk/su 未就绪或 --no-magisk）"
+  fi
+fi
+
 say ""
 say "== 完成（$LOG）=="
 say "重启后 root/Magisk 全部消失（内存态），重跑本脚本即可。"

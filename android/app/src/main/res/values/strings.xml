@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EBG 临时 Root</string>
-    <string name="subtitle">EBG-AN00 / CVE-2026-43499 / Magisk 31.1（内存态，重启失效）</string>
+    <string name="subtitle">EBG-AN00 · CVE-2026-43499 · 重启失效</string>
+    <string name="tab_home">首页</string>
+    <string name="tab_guide">使用说明</string>
     <string name="status_shizuku">Shizuku</string>
     <string name="status_shell">运行身份（shell 2000）</string>
     <string name="status_root">Root 状态</string>
     <string name="status_magisk">Magisk 版本</string>
+    <string name="status_lsposed">LSPosed 状态</string>
     <string name="status_device">设备</string>
     <string name="status_boot">本 boot 状态（uptime / poison）</string>
     <string name="phase_idle">当前阶段：空闲</string>
@@ -14,10 +17,16 @@
     <string name="opt_magisk">安装 Magisk</string>
     <string name="start">开始（一键临时 root）</string>
     <string name="reboot">重启</string>
-    <string name="log_title">运行日志</string>
-    <string name="expand_log">放大日志</string>
-    <string name="restore_log">还原界面</string>
+    <string name="start_lsposed">拉起 LSPosed</string>
+    <string name="repair_lsposed">一键修复 LSPosed</string>
     <string name="copy_log">复制日志</string>
     <string name="clear_log">清空</string>
     <string name="refresh">刷新状态</string>
+    <string name="log_detail">日志详情</string>
+    <string name="log_dialog_title">运行日志</string>
+    <string name="log_empty">（暂无日志）</string>
+    <string name="close">关闭</string>
+    <string name="guide_manager">Magisk 管理器（自行安装）\n本应用只做内存态 root 与 Magisk，不安装管理器、桌面没有图标；不装不影响 su 与脚本使用。需要图形界面/模块管理时，请自行安装官方 Magisk v31.1 管理器，应用会自动给已安装的管理器授予 su。</string>
+    <string name="guide_risk">风险提示：本工具利用内核漏洞，可能导致卡死、重启或数据丢失，请先备份重要数据并自行承担风险；仅限自有设备使用。</string>
+    <string name="guide_text">1. 准备 Shizuku\n安装并启动 Shizuku 13.5.4（更高版本在本机可能无法启动），首次用 adb 或无线调试启动服务。\n\n2. 授权\n打开本应用，点 Shizuku 旁的「授权」，在弹窗中允许。\n\n3. 检查状态\n状态卡应显示 uid=2000(shell)、EBG-AN00、本 boot 状态 CLEAN。\n\n4. 开始临时 root\n点「开始（一键临时 root）」，等待流程完成，中途不要操作手机。\n\n5. 首次安装 Magisk\n会重启 zygote 并关闭本应用，属正常现象：重新打开应用后再点一次「开始」补完 Magisk。\n\n6. LSPosed（可选）\n本应用不会自行安装 LSPosed 模块或管理器，需自行安装并启用 Zygisk LSPosed；「拉起 LSPosed」与「一键修复 LSPosed」只是作者自用遇到问题时的快速拉起/修复按钮（需先获取 root 且 Magisk 在运行）。\n\n7. 重启失效\nroot 与 Magisk 仅存在于内存中，重启后需要重新运行。\n\n8. 失败处理\n每个 boot 只有一次提权机会；若失败（如 CFI 未命中），请重启设备后再试。</string>
 </resources>

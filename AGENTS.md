@@ -11,6 +11,7 @@
 | 对象 | 位置 |
 |---|---|
 | 一键脚本 | `ebg-temproot.sh`（step 0-6；闸门在 step 0，偏移自检在 step 4） |
+| LSPosed 脚本 | `ebg-lsposed.sh`（PC 自动步骤与 APK 共用；`--status` / `--force`） |
 | PC 侧日志 | `_ebg/run/ebg_YYYYmmdd_HHMMSS.log`（最新一份即本次） |
 | 设备侧日志 | `/data/local/tmp/{run.out,slideout.log,oc_setup.log}` |
 | 偏移表 | `_ebg/IonStack-EBG-main/lion-port/src/targets/EBG-AN00/target.h` |
@@ -44,6 +45,7 @@ bash ebg-temproot.sh          # 默认重启 -> 提权 -> Magisk；典型 2-4 mi
 - 不要并发跑第二份：上一轮没结束时再跑会打断 boot，等于白扔一次机会。
 - 只有「本 boot 干净」才加 `--no-reboot`：uptime < 120s、无 poison、本 boot 没打过链。
 - 常用环境变量：`SETTLE=45`（开机静置秒数）、`REPRO_ADB=<adb 路径>`、`EBG_REPO=<上游目录>`。
+- Magisk/su 验收通过且检测到已启用的 Zygisk LSPosed 模块时，PC 脚本会自动拉起 LSPosed（软重启 zygote）；加 `--no-lsposed` 关闭。
 - 运行期间别动手机（解锁、滑动、装应用都会改变页分配），也别手动 `adb reboot`。
 
 ### 1.3 读结果
@@ -212,6 +214,7 @@ adb shell 'su -c "mount -t tmpfs none /data/local/tmp/mtc && echo MOUNT_OK; umou
   `_ebg/IonStack-EBG-main/repro` 复制进 assets（可用 `-Pupstream=` 覆盖）。
 - 设备上等价于 §1 的 step 2-6，走 Shizuku 的 shell（uid 2000）进程；
   运行日志 `adb logcat -s EbgRoot`，也会落到应用私有 `files/logs/root_*.log`。
+- APK 构建时内置 `ebg-lsposed.sh`，验收通过后自动执行；界面另有「拉起 LSPosed」与「一键修复 LSPosed」（`--force`）。
 - 闸门/poison/“每 boot 一次” 规则同 §2-§4；APK 有「重启」按钮（走 Shizuku shell 执行 `reboot`），
   但不会自动等待开机，也不会替用户重启 Shizuku。
 - 自动化：`adb shell am start -n com.kt2960.ebgtemproot/.MainActivity --ez autostart true --ez magisk true`。
