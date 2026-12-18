@@ -40,8 +40,11 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
 7. 验收：`hu`（root shell 模式跳过）/ `/debug_ramdisk/su -c id` / `magisk -v` /
    tmpfs 挂载 —— 勾了 Magisk 时必须 `su=uid=0` + `31.1:MAGISK:R` + `MOUNT_OK` 同时成立
 8. LSPosed（勾了 Magisk 且验收通过时自动执行）：内嵌的 `ebg-lsposed.sh`（与 PC 脚本共用同一份）
-   由 root 拷到 `/data/local/tmp/ebg-root` 后执行 —— 拉起 `lspd` 并 `setprop ctl.restart zygote`；
-   已在运行（`pidof lspd` 且当前 boot 的 verbose 日志有桥接记录）时跳过重启。模块未安装/已禁用则只记录跳过，
+   由 root 拷到 `/data/local/tmp/ebg-root` 后执行 —— 拉起 `lspd`，等 `lspd` 初始化完成（最多 15 秒）后再 `setprop ctl.restart zygote`；
+   已在运行（`pidof lspd` 且当前 boot 的 verbose 日志桥接正常）时跳过重启。模块未安装/已禁用则只记录跳过，
+   **实现注意**：APK 的 `Shizuku.newProcess` 子进程必须保留 `BOOTCLASSPATH`/`ANDROID_*` 等运行时环境，
+   且 `hu` 中继环境被裁剪时脚本会从 zygote 的 `/proc/<pid>/environ` 补齐，否则 `app_process`/`lspd` 会静默退出；
+   不要在 `lspd` 刚出现（8 秒内）就重启 zygote，否则它会在初始化阶段因 `DeadSystemException` 崩溃，表现为“脚本要执行多次才生效”。
    不影响 root/Magisk。软重启会再次断开本应用：**首次装 Magisk 时应用已在 `LAUNCHED` 被断开，不会走到本步；
    重开应用再点「开始」时才会触发 LSPosed 并可能再次断开，等 15~25 秒重开即可**。
    状态卡「LSPosed 状态」显示 `运行中（pid …，桥接正常）` / `进程在（pid …，桥接未确认）` / `未运行`。
@@ -110,6 +113,8 @@ adb shell am start -n com.kt2960.ebgtemproot/.MainActivity \
   应用会直接拒绝继续，不会替你重启。
 - **重启后 Shizuku 服务会停**，需要重新用 adb/无线调试启动，再回应用点开始。
   （APK 无法自己重启 Shizuku，这是 Shizuku 的设计。）
+- 本机实测**软重启 zygote 后 Shizuku 服务也可能变成 stale binder**：进程还在但应用探测到“未运行”，
+  重新执行 `pkill shizuku_server` 并用 adb/无线调试启动 Shizuku 服务即可恢复；不影响 LSPosed 自身运行。
 - **Shizuku 13.6.0 在本机（HarmonyOS 4.2 / Android 12）起不来**：
   `java.lang.UnsatisfiedLinkError: dlopen failed: ... base.apk!/lib/arm64-v8a/librish.so not found`。
   13.6.0 的 native 库在 APK 里是压缩存储的，而 server 走 zip 路径 `System.load`。

@@ -63,14 +63,22 @@ val syncPayload = tasks.register<Copy>("syncPayload") {
 
 android {
     namespace = "com.kt2960.ebgtemproot"
+    applicationVariants.all {
+        val variant = this
+        outputs.all {
+            val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            out.outputFileName = "EBGTempRoot-v${variant.versionName}-${variant.buildType.name}.apk"
+        }
+    }
+
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.kt2960.ebgtemproot"
         minSdk = 26
         targetSdk = 33
-        versionCode = 2
-        versionName = "1.2.0"
+        versionCode = 3
+        versionName = "1.2.1"
     }
 
     buildTypes {

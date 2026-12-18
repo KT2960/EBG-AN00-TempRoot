@@ -6,7 +6,10 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
@@ -21,11 +24,39 @@ final class Shell {
     /** 单次命令输出上限，超出保留尾部（避免异常命令把进程内存吃光）。 */
     private static final int MAX_OUTPUT = 512 * 1024;
 
-    private static final String[] ENV = {
-            "PATH=/debug_ramdisk:/system/bin:/system/xbin:/sbin",
-            "HOME=/data/local/tmp",
-            "TMPDIR=/data/local/tmp",
+    /**
+     * 需要原样带进 Shizuku 子进程的 Android 运行时环境。
+     * Shizuku.newProcess 的 env 是覆盖式传入的：只给 PATH/HOME/TMPDIR 会让
+     * app_process（LSPosed 的 lspd）因缺 BOOTCLASSPATH 等静默退出。
+     */
+    private static final String[] RUNTIME_ENV_KEYS = {
+            "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH", "SYSTEMSERVERCLASSPATH",
+            "ARK_BOOTCLASSPATH", "ANDROID_ROOT", "ANDROID_DATA", "ANDROID_ART_ROOT",
+            "ANDROID_I18N_ROOT", "ANDROID_TZDATA_ROOT", "ANDROID_ASSETS",
+            "ANDROID_STORAGE", "ANDROID_BOOTLOGO", "ANDROID_RUNTIME_ROOT",
+            "ANDROID_ICU_DATA", "ANDROID_CONSCRYPT_ROOT", "ASEC_MOUNTPOINT",
+            "CUST_POLICY_DIRS", "DOWNLOAD_CACHE", "EXTERNAL_STORAGE",
+            "ODM_PRODUCT", "OEM_ROOT", "STANDALONE_RUNTIME",
     };
+
+    private static final String[] ENV = buildEnv();
+
+    private static String[] buildEnv() {
+        Map<String, String> current = System.getenv();
+        List<String> env = new ArrayList<>();
+        for (String key : RUNTIME_ENV_KEYS) {
+            String value = current.get(key);
+            if (value != null && !value.isEmpty()) {
+                env.add(key + "=" + value);
+            }
+        }
+        String path = current.get("PATH");
+        env.add("PATH=/debug_ramdisk:" + (path == null || path.isEmpty()
+                ? "/system/bin:/system/xbin:/sbin" : path));
+        env.add("HOME=/data/local/tmp");
+        env.add("TMPDIR=/data/local/tmp");
+        return env.toArray(new String[0]);
+    }
 
     private Shell() {
     }

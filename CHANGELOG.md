@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.2.0（开发中，尚未 push）
+## 1.2.1
+
+针对手机端 APK 的 LSPosed 修复：
+
+- **修复「拉起 LSPosed」/「一键修复 LSPosed」按钮始终失败**：APK 通过 `Shizuku.newProcess` 启动子进程时原本只传了 `PATH/HOME/TMPDIR`，`app_process`（`lspd`）因缺 `BOOTCLASSPATH/ANDROID_*` 静默退出；现在 `Shell` 保留 Android 运行时环境，共享脚本 `ebg-lsposed.sh` 也会从 zygote 的 `/proc/<pid>/environ` 兜底补齐环境（兼容 APK 的 `hu` 中继与 MT 终端）。
+- **修复临时 root 后 `lspd` 经常拉不起、脚本需多次执行才生效**：原脚本只等 `pidof lspd`（8 秒）就立即 `setprop ctl.restart zygote`，此时 `lspd` 尚未完成 `ActivityThread.systemMain`，会因 system_server 被杀抛 `DeadSystemException` 退出；现改为等待初始化完成日志（`no response from bridge` 或桥接记录，最多 15 秒）后再软重启 zygote，`lspd` 等待放宽到 90 秒；停止旧 daemon 改用 `ps+awk`（原逐 `/proc` 扫描在真机上耗时 30 秒以上），检测基线加入启动时间并排除轮转旧日志，桥接状态以最后一条生命周期事件为准。
+
+## 1.2.0
 
 针对手机端 APK 的修复与加固：
 
