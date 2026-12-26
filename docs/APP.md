@@ -54,6 +54,9 @@ PC 脚本 `ebg-temproot.sh` 的每一步设备侧动作都平移到了 APK 里�
    界面另有「一键修复 LSPosed」按钮：**只有状态卡探测到 root 已获取后才会启用**（未获取 root 时置灰，点击也会提示先完成一键临时 root）；
    执行时以 `ebg-lsposed.sh --force` 强制停止旧 lspd、重写检测基线、重启 lspd 并软重启 zygote；
    同样走 RootService 前台保活并弹确认框。适合框架挂掉/桥接未就绪时一键恢复。
+   同一行另有「软重启」按钮（同样需先获取 root 后启用）：通过 root 通道执行 `setprop ctl.restart zygote`，
+   只重启 Android 框架、不重启内核，保留内存中的临时 root / Magisk；会断开本应用与 Shizuku 服务，
+   等 15~25 秒后重新启动 Shizuku 并打开本应用即可。
 
 > 验收用绝对路径 `/debug_ramdisk/su`：Shizuku 的进程在独立 mount namespace 里，
 > 看不到 magiskd 注入的 `su`（adb shell 能看到，Shizuku shell 看不到）
@@ -91,7 +94,8 @@ cd android
    zygote 软重启时应用可能被断开，日志最后几行可能来不及落盘）
 6. 需要单独拉起 LSPosed 时点「拉起 LSPosed」按钮；框架异常/未就绪时点「一键修复 LSPosed」
    （需先获取 root，按钮会在探测到 root 后启用；等同于 `sh ebg-lsposed.sh --force`，不安装 `manager.apk`）。
-   PC 自动流程使用默认（启动）与 `--status`（查询）参数；APK「拉起 LSPosed」用默认参数、「一键修复 LSPosed」用 `--force`
+   PC 自动流程使用默认（启动）与 `--status`（查询）参数；APK「拉起 LSPosed」用默认参数、「一键修复 LSPosed」用 `--force`。
+   需要单独重启框架时点同一行的「软重启」（`setprop ctl.restart zygote`，不重启内核、保留临时 root/Magisk）。
 
 重启后 root 消失（内存态），重新打开 Shizuku 服务再跑一次即可。
 

@@ -194,6 +194,69 @@ public final class Engine {
         return true;
     }
 
+    /** 软重启 zygote（重启 Android 框架）：不重启内核，保留内存中的临时 root/Magisk。 */
+    boolean softReboot() {
+        synchronized (stateLock) {
+            if (running.get()) {
+                log("!! 有任务在运行，不能软重启");
+                return false;
+            }
+            if (!rebooting.compareAndSet(false, true)) {
+                log("!! 已在重启中");
+                return false;
+            }
+        }
+        new Thread(() -> {
+            log(">> 软重启 zygote（重启 Android 框架，保留临时 root）…");
+            try {
+                boolean ping;
+                try {
+                    ping = Shizuku.pingBinder();
+                } catch (Throwable t) {
+                    ping = false;
+                }
+                if (!ping) {
+                    throw new Abort("Shizuku 服务未运行：请先在 Shizuku 应用里启动服务");
+                }
+                Shell.Result id = Shell.run("id", ROOT_PROBE_TIMEOUT_MS);
+                if (id.timedOut || id.error != null) {
+                    throw new Abort("Shizuku 状态读取失败");
+                }
+                String cmd = "setprop ctl.restart zygote";
+                Shell.Result r;
+                if (id.out.contains("uid=0")) {
+                    r = Shell.run(cmd, 8000);
+                } else {
+                    String huBin = findHuBinary();
+                    if (huBin != null) {
+                        r = Shell.run(huBin + " -c '" + cmd + "'", 8000);
+                    } else if (rootChannelOk("/debug_ramdisk/su -c id")) {
+                        r = Shell.run("/debug_ramdisk/su -c '" + cmd + "'", 8000);
+                    } else {
+                        throw new Abort("未找到可用的 root 通道（hu 中继不在，su 也不可用或授权未通过）");
+                    }
+                }
+                boolean rejected = r.error != null || (!r.timedOut && (r.code != 0 || !r.out.trim().isEmpty()));
+                if (rejected) {
+                    rebooting.set(false);
+                    log("!! 软重启失败: " + Shell.errText(r));
+                    setPhase("软重启失败", false);
+                } else {
+                    setPhase("软重启中（等待框架重启，稍后重新打开本应用）", false);
+                }
+            } catch (Abort e) {
+                rebooting.set(false);
+                log("!! " + e.getMessage());
+                setPhase("软重启失败", false);
+            } catch (Throwable t) {
+                rebooting.set(false);
+                log("!! 软重启异常: " + t);
+                setPhase("软重启失败", false);
+            }
+        }, "soft-reboot").start();
+        return true;
+    }
+
     boolean start(Context ctx, boolean installMagisk, boolean forceOffsets) {
         synchronized (stateLock) {
             if (rebooting.get()) {

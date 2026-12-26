@@ -54,6 +54,7 @@ public class MainActivity extends Activity implements Engine.Sink {
     private Button btnStart;
     private Button btnLsposed;
     private Button btnLsposedRepair;
+    private Button btnSoftReboot;
     private Button btnReboot;
     private Switch swMagisk;
     private View homePage;
@@ -115,6 +116,7 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnStart = findViewById(R.id.btnStart);
         btnLsposed = findViewById(R.id.btnLsposed);
         btnLsposedRepair = findViewById(R.id.btnLsposedRepair);
+        btnSoftReboot = findViewById(R.id.btnSoftReboot);
         swMagisk = findViewById(R.id.swMagisk);
         homePage = findViewById(R.id.homePage);
         guidePage = findViewById(R.id.guidePage);
@@ -128,6 +130,7 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnStart.setOnClickListener(v -> startRun());
         btnLsposed.setOnClickListener(v -> confirmLsposed(false));
         btnLsposedRepair.setOnClickListener(v -> confirmLsposed(true));
+        btnSoftReboot.setOnClickListener(v -> confirmSoftReboot());
         findViewById(R.id.btnGrant).setOnClickListener(v -> requestShizuku());
         btnReboot = findViewById(R.id.btnReboot);
         btnReboot.setOnClickListener(v -> confirmReboot());
@@ -270,6 +273,7 @@ public class MainActivity extends Activity implements Engine.Sink {
         btnStart.setText(running ? "执行中…" : (rebooting ? "重启中…" : getString(R.string.start)));
         btnLsposed.setEnabled(!busy);
         btnLsposedRepair.setEnabled(!busy && rootAcquired);
+        btnSoftReboot.setEnabled(!busy && rootAcquired);
         swMagisk.setEnabled(!busy);
         btnReboot.setEnabled(!busy);
     }
@@ -466,6 +470,34 @@ public class MainActivity extends Activity implements Engine.Sink {
         } catch (RuntimeException e) {
             toast("无法启动前台服务：" + e.getMessage());
         }
+    }
+
+    private void confirmSoftReboot() {
+        if (Engine.get().isRunning()) {
+            toast("已有任务在运行");
+            return;
+        }
+        if (Engine.get().isRebooting()) {
+            toast("正在重启，稍后再试");
+            return;
+        }
+        if (!rootAcquired) {
+            toast("尚未获取 root：请先完成一键临时 root");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("软重启 zygote？")
+                .setMessage("只重启 Android 框架（setprop ctl.restart zygote），不重启内核，"
+                        + "内存中的临时 root / Magisk 会保留。"
+                        + "\n\n期间会短暂黑屏/闪屏，本应用会被系统断开，Shizuku 服务需要重新启动；"
+                        + "等 15~25 秒后重新启动 Shizuku 并打开本应用即可。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("软重启", (d, w) -> {
+                    if (Engine.get().softReboot()) {
+                        syncRunUi();
+                    }
+                })
+                .show();
     }
 
     private void confirmReboot() {

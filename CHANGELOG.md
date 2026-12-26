@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- **新增「软重启」按钮**（与「拉起 LSPosed」同一行）：状态卡探测到 root 已获取后启用；确认后通过 root 通道执行 `setprop ctl.restart zygote`，仅重启 Android 框架，不重启内核，内存中的临时 root / Magisk 会保留；期间应用会被断开，Shizuku 服务需要重新启动。
+
 ## 1.2.1
 
 针对手机端 APK 的 LSPosed 修复：
